@@ -36,6 +36,16 @@ namespace
 		void OnUpdate() override { };
 	};
 
+	// While it lives, the engine counts as running, so deletes defer as they do in a frame.
+	struct Running final
+	{
+		Running() : m_was(Loom::Engine::isRunning) { Loom::Engine::isRunning = true; };
+		~Running() { Loom::Engine::isRunning = m_was; };
+
+	private:
+		const bool m_was;
+	};
+
 	// Which thread ran its OnUpdate last, and how often it ran.
 	struct ThreadProbe final : Loom::Component<ThreadProbe>
 	{
@@ -499,6 +509,36 @@ TEST_SUITE("GameObject")
 
 		CHECK(Loom::GameObject::GetObjectCount() == before - 2);
 		CHECK(scene.GetRoot().GetChildren().empty());
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "Destroy while the engine runs deletes the children and components it held")
+	{
+		Loom::Scene scene("destroy while running");
+		Pump();
+
+		Loom::GameObject* parent = scene.GetRoot().AddChild("Parent");
+		Pump();
+
+		Loom::GameObject* child = parent->AddChild("Child");
+		Pump();
+
+		const uint64_t component = parent->Attach<Probe<>>()->m_ID;
+		const uint64_t childComponent = child->Attach<Probe<>>()->m_ID;
+		const uint64_t childID = child->m_ID;
+		Pump();
+
+		const size_t before = Loom::GameObject::GetObjectCount();
+
+		{
+			const Running running;
+			parent->Destroy();
+			Pump();
+		};
+
+		CHECK(Loom::GameObject::GetObjectCount() == before - 2);
+		CHECK(Loom::LoomObject::GetByID(childID) == nullptr);
+		CHECK(Loom::LoomObject::GetByID(component) == nullptr);
+		CHECK(Loom::LoomObject::GetByID(childComponent) == nullptr);
 	};
 
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "RemoveChild leaves an object that is not its child alone")

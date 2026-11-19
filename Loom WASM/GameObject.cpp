@@ -36,15 +36,15 @@ namespace Loom
 	GameObject::~GameObject()
 	{
 		Task task =
-			[this]()
+			[children = std::move(m_children), components = std::move(m_components)]()
 			{
-				for (auto& child : m_children)
+				for (GameObject* const child : children)
 					delete child;
 
-				for (auto& component : m_components)
+				for (ComponentBase* const component : components)
 					delete component;
 
-				size_t i = num_objects.fetch_add(-1) - 1;
+				num_objects.fetch_add(-1);
 			};
 
 		if (Engine::isRunning) Engine::QueueTask(task);
