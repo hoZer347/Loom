@@ -9,6 +9,7 @@
 #include <queue>
 #include <string>
 #include <iostream>
+#include <vector>
 
 struct GLFWwindow;
 
@@ -106,6 +107,13 @@ namespace Loom
 		#pragma region Tasks
 
 		static void QueueTask(const Task& task);
+
+		// While set, what this thread queues collects in held, in order, instead of
+		// the queue; null lets it through again. Returns what was set before.
+		static std::vector<Task>* HoldTasks(std::vector<Task>* held);
+
+		// Queues what was held, in the order it was collected, and empties it.
+		static void QueueTasks(std::vector<Task>& held);
 
 		// Runs everything QueueTask has collected so far, on the calling
 		// thread. renderFrame calls this once a frame; it is public so a host

@@ -3,6 +3,7 @@
 #include "Test Support.h"
 
 #include "ComponentRegistry.h"
+#include "Engine.h"
 #include "GameObject.h"
 #include "Mesh.h"
 #include "Scene.h"
@@ -73,6 +74,40 @@ namespace
 		~CountedRegistered()
 		{
 			Loom::ComponentRegistry::Unregister("Counted");
+		};
+	};
+
+	constexpr float ATTENDED_WEIGHT = 5.0f;
+
+	// Notes its field when attached, and its object's children once what the attach queued runs.
+	struct Attending final : Loom::Component<Attending>
+	{
+		static inline float seenWeight = 0.0f;
+		static inline size_t seenChildren = 0;
+
+		Loom::Serial<float> weight = 1.0f;
+
+		void OnAttach() override
+		{
+			seenWeight = weight;
+			Loom::Engine::QueueTask(
+				[object = m_gameObject]()
+				{
+					seenChildren = object->GetChildren().size();
+				});
+		};
+	};
+
+	struct AttendingRegistered
+	{
+		AttendingRegistered()
+		{
+			Loom::ComponentRegistry::Register<Attending>("Attending");
+		};
+
+		~AttendingRegistered()
+		{
+			Loom::ComponentRegistry::Unregister("Attending");
 		};
 	};
 
@@ -640,6 +675,45 @@ TEST_SUITE("SceneSerializer")
 		CHECK(error.empty());
 		CHECK(Written(*scene) == text);
 		CHECK(Loom::Scene::GetScenes().size() == before + 1);
+
+		scene.reset();
+		Pump();
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a component read in slices is attached once its fields and children are read")
+	{
+		AttendingRegistered registered;
+
+		std::string text;
+
+		{
+			Loom::Scene scene("Attended");
+			Loom::GameObject* object = scene.AddChild("Object");
+
+			object->AddChild("Child");
+			Pump();
+			object->Attach<Attending>()->weight = ATTENDED_WEIGHT;
+			Pump();
+
+			text = Written(scene);
+		};
+
+		Pump();
+		Attending::seenWeight = 0.0f;
+		Attending::seenChildren = 0;
+
+		Loom::SceneSerializer::Loading loading(text, "");
+
+		while (loading.Step(0.0))
+			Pump();
+
+		std::string error;
+		std::unique_ptr<Loom::Scene> scene(loading.Finish(&error));
+		Pump();
+
+		REQUIRE(scene != nullptr);
+		CHECK(Attending::seenWeight == ATTENDED_WEIGHT);
+		CHECK(Attending::seenChildren == 1);
 
 		scene.reset();
 		Pump();

@@ -203,6 +203,24 @@ namespace Loom
 			};
 		};
 
+		// Holds what this thread queues in held while it lives.
+		struct Holding final
+		{
+			explicit Holding(std::vector<Task>& held) :
+				previous(Engine::HoldTasks(&held))
+			{ };
+
+			~Holding()
+			{
+				Engine::HoldTasks(previous);
+			};
+
+			Holding(const Holding&) = delete;
+			Holding& operator=(const Holding&) = delete;
+
+			std::vector<Task>* const previous;
+		};
+
 		// Stops at the first line read turns down.
 		bool ReadLines(
 			const std::string& text,
@@ -533,6 +551,9 @@ namespace Loom
 		Reader reader{ };
 		std::string reason{ };
 
+		// What the read queues waits here until the read is done, so no frame between slices runs it on a half-read object.
+		std::vector<Task> held{ };
+
 		State(const std::string& text) :
 			lines{ &text }
 		{ };
@@ -554,6 +575,7 @@ namespace Loom
 		bool Step(double seconds)
 		{
 			const auto start = std::chrono::steady_clock::now();
+			const Holding holding{ held };
 			int depth = 0;
 			std::string content;
 
@@ -572,6 +594,8 @@ namespace Loom
 		Scene* Finish(std::string* error, PendingReferences* pending_out)
 		{
 			while (Step(std::numeric_limits<double>::infinity()));
+
+			Engine::QueueTasks(held);
 
 			if (reason.empty() && scene == nullptr)
 			{
@@ -648,6 +672,8 @@ namespace Loom
 		// Queued work still points at what was built, so the scene is freed behind it.
 		void Discard()
 		{
+			Engine::QueueTasks(held);
+
 			if (scene == nullptr)
 				return;
 

@@ -21,6 +21,7 @@
 #include <atomic>
 #include <algorithm>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 
@@ -40,6 +41,8 @@ namespace Loom
 		float s_physicsTime = 0.0f;
 
 		bool s_polling = false;
+
+		thread_local std::vector<Task>* s_heldTasks = nullptr;
 
 		std::unique_ptr<Renderer> renderer;
 
@@ -522,8 +525,29 @@ namespace Loom
 
 	void Engine::QueueTask(const Task& task)
 	{
+		if (s_heldTasks != nullptr)
+		{
+			s_heldTasks->push_back(task);
+			return;
+		};
+
 		std::lock_guard<std::recursive_mutex> lock(mutex);
 		taskQueue.push(task);
+	};
+
+	std::vector<Task>* Engine::HoldTasks(std::vector<Task>* held)
+	{
+		return std::exchange(s_heldTasks, held);
+	};
+
+	void Engine::QueueTasks(std::vector<Task>& held)
+	{
+		std::lock_guard<std::recursive_mutex> lock(mutex);
+
+		for (Task& task : held)
+			taskQueue.push(std::move(task));
+
+		held.clear();
 	};
 
 	void Engine::DoTasks() noexcept
