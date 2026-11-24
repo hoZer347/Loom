@@ -18,6 +18,7 @@
 #include "glm/gtc/constants.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
 #include <random>
@@ -799,6 +800,69 @@ namespace
 	{
 		FineVulkanFogFixture() : RenderFixture(FINE_SIZE, Loom::Backend::Vulkan) { };
 	};
+
+	constexpr glm::ivec2 FULL_HD{ 1920, 1080 };
+	constexpr int CROWD_ACROSS = 32;
+	constexpr int TIMED_FRAMES = 60;
+	constexpr float CROWD_STEP = 0.01f;
+	constexpr double MICROSECONDS_PER_MILLISECOND = 1000.0;
+
+	struct FullHdFixture : RenderFixture
+	{
+		FullHdFixture() : RenderFixture(FULL_HD) { };
+	};
+
+	// The milliseconds a frame takes on average with a crowd of players
+	// moving over ground filling the view, under fog or not.
+	double CrowdFrame(RenderFixture& fixture, bool fogged)
+	{
+		const Playing playing(true);
+
+		Loom::Shader& shader = *Loom::Material::SharedShader(UNLIT);
+
+		Loom::Scene scene("fog crowd");
+		Pump();
+
+		Loom::GameObject* eye = scene.AddChild("Camera");
+		Loom::GameObject* ground = scene.AddChild("Ground");
+		Pump();
+
+		eye->Attach<Loom::Camera>();
+		eye->transform.position = glm::vec3(0.0f, CAMERA_HEIGHT, 0.0f);
+		eye->transform.rotation = LOOK_DOWN;
+
+		Flat(*ground, shader, FOG_GROUND_SIDE, 0.0f, glm::vec3(1.0f));
+
+		if (fogged)
+			ground->Attach<Loom::FogOfWarHost>();
+
+		Pump();
+
+		const float spacing = FOG_GROUND_SIDE / CROWD_ACROSS;
+		const float start = (spacing - FOG_GROUND_SIDE) * 0.5f;
+		std::vector<Loom::GameObject*> crowd;
+
+		for (int x = 0; x < CROWD_ACROSS; x++)
+			for (int z = 0; z < CROWD_ACROSS; z++)
+				crowd.push_back(AgentAt(scene, "Player", glm::vec3(start + x * spacing, 0.0f, start + z * spacing), REVEAL_RANGE)->GetGameObject());
+
+		fixture.Frame();
+
+		const auto began = std::chrono::steady_clock::now();
+
+		for (int frame = 0; frame < TIMED_FRAMES; frame++)
+		{
+			for (Loom::GameObject* agent : crowd)
+				agent->transform.position = *std::as_const(agent->transform.position) + glm::vec3(CROWD_STEP, 0.0f, 0.0f);
+
+			Pump();
+			fixture.Frame();
+		};
+
+		const auto spent = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began);
+
+		return (double)spent.count() / MICROSECONDS_PER_MILLISECOND / TIMED_FRAMES;
+	};
 };
 
 TEST_SUITE("FogOfWar")
@@ -821,6 +885,19 @@ TEST_SUITE("FogOfWar")
 	TEST_CASE_FIXTURE(FineVulkanFogFixture, "on Vulkan the fog's edge is round and sharp however coarse its triangles")
 	{
 		SmoothRing(*this, "FogOfWar - smooth edge, Vulkan");
+	};
+};
+
+TEST_SUITE("Performance" * doctest::skip())
+{
+	TEST_CASE_FIXTURE(FullHdFixture, "fog over full HD with a moving crowd of players")
+	{
+		const double bare = CrowdFrame(*this, false);
+		const double fogged = CrowdFrame(*this, true);
+
+		std::ostringstream report;
+		report << CROWD_ACROSS * CROWD_ACROSS << " players at " << FULL_HD.x << "x" << FULL_HD.y << ": " << bare << " ms a frame bare, " << fogged << " ms fogged";
+		MESSAGE(report.str());
 	};
 };
 
