@@ -122,18 +122,59 @@ namespace Loom
 			link.length = at + 1 - link.start;
 		};
 
+		// A drive letter, its colon and a separator at, not part of a longer word.
+		bool StartsAbsolutePath(const std::string& text, size_t at)
+		{
+			return
+				at + 2 < text.size() &&
+				std::isalpha((unsigned char)text[at]) &&
+				text[at + 1] == ':' &&
+				IsSeparator(text[at + 2]) &&
+				(at == 0 || !std::isalnum((unsigned char)text[at - 1]));
+		};
+
+		bool Covered(const EditorLog::Line& line, size_t at)
+		{
+			return std::any_of(
+				line.links.begin(),
+				line.links.end(),
+				[at](const EditorLog::Link& link) { return at >= link.start && at < link.start + link.length; });
+		};
+
+		// Links an absolute path to a file that is there, as the line has it.
+		void AddAbsoluteLinks(EditorLog::Line& line)
+		{
+			const std::string& text = line.text;
+
+			for (size_t at = 0; at < text.size(); at++)
+			{
+				if (!StartsAbsolutePath(text, at) || Covered(line, at))
+					continue;
+
+				size_t run = at + 2;
+
+				while (run < text.size() && !EndsPath(text[run]))
+					run++;
+
+				if (std::optional<EditorLog::Link> link = FileLink("", text.substr(0, run), at))
+				{
+					at = link->start + link->length - 1;
+					line.links.push_back(std::move(*link));
+				};
+			};
+
+			std::sort(
+				line.links.begin(),
+				line.links.end(),
+				[](const EditorLog::Link& a, const EditorLog::Link& b) { return a.start < b.start; });
+		};
+
 		EditorLog::Line Local(const std::string& text, const std::string& project, bool is_error)
 		{
 			EditorLog::Line local{ "", is_error, { } };
 
-			if (project.empty())
-			{
-				local.text = text;
-				return local;
-			};
-
 			size_t from = 0;
-			size_t at = Find(text, from, project);
+			size_t at = project.empty() ? text.size() : Find(text, from, project);
 
 			while (at < text.size())
 			{
@@ -160,6 +201,8 @@ namespace Loom
 			};
 
 			local.text.append(text, from);
+
+			AddAbsoluteLinks(local);
 
 			for (EditorLog::Link& link : local.links)
 				ReadLocation(local.text, link);

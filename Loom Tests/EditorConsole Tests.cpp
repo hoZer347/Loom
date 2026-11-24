@@ -640,18 +640,63 @@ TEST_SUITE("EditorLog")
 		};
 	};
 
-	TEST_CASE("without a project no line has a link")
+	TEST_CASE("without a project a file is linked by its whole path")
 	{
 		const LoomTests::Captured passedOn(std::cerr);
 		const Project project;
 		Loom::EditorLog::Get().SetProject("");
 
-		std::cerr << project.Path("Scripts/Laser.hpp") << "(1,1): error C2059" << std::endl;
+		const std::string path = project.Path("Scripts/Laser.hpp");
+
+		std::cerr << path << "(1,1): error C2059" << std::endl;
 
 		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
 
 		REQUIRE(lines.size() == 1);
-		CHECK(lines[0].links.empty());
+		CHECK(lines[0].text == path + "(1,1): error C2059");
+		REQUIRE(lines[0].links.size() == 1);
+		CHECK(Project::Linked(lines[0], lines[0].links[0]) == path + "(1,1)");
+		CHECK(lines[0].links[0].path == path);
+		CHECK(lines[0].links[0].line == 1);
+		CHECK(lines[0].links[0].column == 1);
+	};
+
+	TEST_CASE("a build error in a file outside the project, such as an engine header, links to it as written")
+	{
+		const LoomTests::Captured passedOn(std::cerr);
+		const Project project;
+		const std::filesystem::path engine = std::filesystem::temp_directory_path() / "Loom EditorLog Engine" / "Loom WASM";
+		const std::string header = (engine / "Loom.h").make_preferred().string();
+
+		std::filesystem::create_directories(engine);
+		std::ofstream(header) << "#pragma once";
+
+		std::cerr << "  " << header << "(1,1): error C1083: Cannot open source file" << std::endl;
+		std::cerr << "  " << header << "(4,2): error C2059 in " << project.Path("Scripts/Laser.hpp") << "(7)" << std::endl;
+		std::cerr << "  " << (engine / "Gone.h").make_preferred().string() << "(1,1): error C1083" << std::endl;
+
+		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
+
+		std::filesystem::remove_all(engine.parent_path());
+
+		REQUIRE(lines.size() == 3);
+		CHECK(lines[0].text == "  " + header + "(1,1): error C1083: Cannot open source file");
+		REQUIRE(lines[0].links.size() == 1);
+		CHECK(Project::Linked(lines[0], lines[0].links[0]) == header + "(1,1)");
+		CHECK(lines[0].links[0].path == header);
+		CHECK(lines[0].links[0].line == 1);
+		CHECK(lines[0].links[0].column == 1);
+
+		REQUIRE(lines[1].links.size() == 2);
+
+		const auto first = std::ranges::min_element(lines[1].links, { }, &Loom::EditorLog::Link::start);
+		const auto second = std::ranges::max_element(lines[1].links, { }, &Loom::EditorLog::Link::start);
+
+		CHECK(Project::Linked(lines[1], *first) == header + "(4,2)");
+		CHECK(Project::Linked(lines[1], *second) == "Scripts/Laser.hpp(7)");
+		CHECK(second->path == project.Path("Scripts/Laser.hpp"));
+
+		CHECK(lines[2].links.empty());
 	};
 
 	#pragma endregion

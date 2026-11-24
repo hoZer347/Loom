@@ -29,8 +29,8 @@ namespace Loom
 
 		#pragma region Lines
 
-		// A file in the project that a line names, with where in it the line
-		// points when it says.
+		// A file that a line names, in the project or by an absolute path, with
+		// where in it the line points when it says.
 		struct Link
 		{
 			// The bytes of the line's text it covers, the line and column with it.
@@ -54,7 +54,8 @@ namespace Loom
 		void Clear();
 
 		// Lines that name a file inside this folder name it from the folder,
-		// and link to it when it is there.
+		// and link to it when it is there. A line also links an absolute path
+		// to a file that exists, as written, with or without a project.
 		void SetProject(const std::string& folder);
 
 		// Walks the buffered lines under the lock, so the console can draw them
