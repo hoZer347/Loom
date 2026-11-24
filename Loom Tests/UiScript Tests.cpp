@@ -122,6 +122,37 @@ TEST_SUITE("UiScript")
 		CHECK(presses == 1);
 	};
 
+	TEST_CASE("a click lands on a tab, which ImGui labels before it places")
+	{
+		ScriptedUi ui("wait 2\nclick \"Panel\" \"Second\"\nwait 2\n");
+		bool second_shown = false;
+
+		ui.Run(
+			[&]()
+			{
+				Panel(
+					[&]()
+					{
+						if (!ImGui::BeginTabBar("##tabs"))
+							return;
+
+						if (ImGui::BeginTabItem("First"))
+							ImGui::EndTabItem();
+
+						if (ImGui::BeginTabItem("Second"))
+						{
+							second_shown = true;
+							ImGui::EndTabItem();
+						};
+
+						ImGui::EndTabBar();
+					});
+			});
+
+		CHECK_FALSE(ui.script->Failed());
+		CHECK(second_shown);
+	};
+
 	TEST_CASE("a label matches up to its ##, and an item can be aimed at by edge")
 	{
 		ScriptedUi ui("click \"\" \"Row\" right\n");

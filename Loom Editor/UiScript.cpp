@@ -224,6 +224,7 @@ namespace Loom
 		m_drawn.swap(m_drawing);
 		m_drawing.clear();
 		m_rects.clear();
+		m_unplaced.clear();
 
 		if (m_finished)
 			return;
@@ -285,14 +286,30 @@ namespace Loom
 	void UiScript::ItemAdded(ImGuiID id, const ImRect& rect)
 	{
 		m_rects[id] = rect;
+
+		const auto unplaced = m_unplaced.find(id);
+
+		if (unplaced == m_unplaced.end())
+			return;
+
+		if (!rect.IsInverted() && rect.GetArea() > 0.0f)
+			m_drawing.push_back({ unplaced->second.window, unplaced->second.label, rect.Min, rect.Max });
+
+		m_unplaced.erase(unplaced);
 	};
 
 	void UiScript::ItemLabelled(ImGuiID id, const char* label)
 	{
+		if (m_context->CurrentWindow == nullptr)
+			return;
+
 		const auto rect = m_rects.find(id);
 
-		if (rect == m_rects.end() || m_context->CurrentWindow == nullptr)
+		if (rect == m_rects.end())
+		{
+			m_unplaced[id] = { m_context->CurrentWindow->Name, label, { }, { } };
 			return;
+		};
 
 		m_drawing.push_back({ m_context->CurrentWindow->Name, label, rect->second.Min, rect->second.Max });
 	};

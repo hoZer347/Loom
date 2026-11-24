@@ -196,6 +196,10 @@ namespace Loom
 		// about the last whole one, which is what targets are found in.
 		std::unordered_map<ImGuiID, ImRect> m_rects{ };
 		std::vector<Item> m_drawing{ };
+
+		// Items labelled before they are added, as tabs are, waiting for their rect.
+		std::unordered_map<ImGuiID, Item> m_unplaced{ };
+
 		std::vector<Item> m_drawn{ };
 
 		bool m_finished = false;
