@@ -323,6 +323,7 @@ TEST_SUITE("GameObject")
 		holder->Attach<Probe<>>();
 
 		CHECK(Loom::GameObject::HierarchyChanges() > before);
+		Pump();
 	};
 
 	#pragma endregion
