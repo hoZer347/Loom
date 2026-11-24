@@ -554,6 +554,51 @@ TEST_SUITE("Rigidbody")
 		CHECK(zoneToucher->Count("enter") == 0);
 	};
 
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a trigger is told of every body that comes and goes while another rests on a floor, and after that floor has no collider left")
+	{
+		constexpr float ASIDE = FLOOR_SIZE * 2.0f;
+		constexpr float PASSING = 1.5f;
+
+		Loom::Scene scene("coming and going");
+		Pump();
+
+		Loom::GameObject* floor = Spawn(scene, "Floor", glm::vec3(0.0f, -0.5f, 0.0f));
+		Loom::BoxCollider* ground = floor->Attach<Loom::BoxCollider>();
+		ground->size = glm::vec3(FLOOR_SIZE, 1.0f, FLOOR_SIZE);
+		Pump();
+
+		Loom::Rigidbody* rester = Body<Loom::BoxCollider>(scene, glm::vec3(0.0f, 0.5f, 0.0f));
+		Toucher* resting = rester->GetGameObject()->Attach<Toucher>();
+		Pump();
+
+		Loom::GameObject* zone = Spawn(scene, "Zone", glm::vec3(ASIDE, 0.0f, 0.0f));
+		zone->Attach<Loom::BoxCollider>()->isTrigger = true;
+		Toucher* told = zone->Attach<Toucher>();
+		Pump();
+
+		for (size_t passed = 1; passed <= 2; passed++)
+		{
+			Body<Loom::SphereCollider>(scene, glm::vec3(ASIDE, 2.0f, 0.0f));
+			Run(scene, PASSING);
+
+			CHECK(told->Count("trigger enter") == passed);
+			CHECK(told->Count("trigger exit") == passed);
+		};
+
+		CHECK(resting->Count("enter") == 1);
+		CHECK(resting->Count("exit") == 0);
+
+		floor->DetachComponent(ground);
+		Pump();
+
+		Body<Loom::SphereCollider>(scene, glm::vec3(ASIDE, 2.0f, 0.0f));
+		Run(scene, PASSING);
+
+		CHECK(told->Count("trigger enter") == 3);
+		CHECK(told->Count("trigger exit") == 3);
+		CHECK(Position(*rester).y < -1.0f);
+	};
+
 	#pragma endregion
 
 	#pragma region Sleep

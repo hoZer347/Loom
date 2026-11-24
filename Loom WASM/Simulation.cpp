@@ -680,6 +680,9 @@ namespace Loom
 				if (!first && candidate.key.second != &collider)
 					return false;
 
+				if (candidate.touching)
+					m_touching--;
+
 				// What it held up has to be free to fall.
 				if (candidate.touching)
 					WakeOwner(*(first ? candidate.key.second : candidate.key.first));
@@ -803,7 +806,10 @@ namespace Loom
 			m_candidateSet.Erase(candidate.key);
 
 			if (candidate.touching)
+			{
+				m_touching--;
 				m_parted.push_back(std::move(candidate));
+			};
 
 			if (i + 1 < m_candidates.size())
 			{
@@ -1451,6 +1457,9 @@ namespace Loom
 
 			pair.entering = !candidate.touching;
 
+			if (pair.entering)
+				m_touching.fetch_add(1, std::memory_order_relaxed);
+
 			candidate.touching = true;
 			candidate.trigger = pair.trigger;
 			candidate.step = m_step;
@@ -1599,7 +1608,9 @@ namespace Loom
 			part(candidate);
 
 		// By index, as a listener may remove a collider and its candidates.
-		for (size_t i = 0; i < m_candidates.size(); i++)
+		// None of them touching, there is no one to part, and most steps of
+		// many colliders that only pass each other are like that.
+		for (size_t i = 0; i < m_candidates.size() && m_touching != 0; i++)
 		{
 			Candidate& candidate = m_candidates[i];
 
@@ -1613,6 +1624,7 @@ namespace Loom
 				continue;
 			};
 
+			m_touching--;
 			part(candidate);
 		};
 	};
