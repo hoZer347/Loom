@@ -71,12 +71,6 @@ namespace Loom
 			return (bool)out;
 		};
 
-		// A name becomes a folder under Sources, so it may not walk out of it.
-		bool IsFolderName(const std::string& name)
-		{
-			return !name.empty() && name != "." && name != "..";
-		};
-
 		float ButtonWidth(const char* label)
 		{
 			return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -285,7 +279,7 @@ namespace Loom
 
 		const std::string name = Plugins::NameOf(m_repository);
 
-		ImGui::BeginDisabled(busy || m_repository[0] == '\0');
+		ImGui::BeginDisabled(busy || !Plugins::IsRepository(m_repository) || !Plugins::IsFolderName(name));
 
 		if (ImGui::Button("Download##repository", ImVec2(download_width, 0.0f)))
 			Download(m_repository, name, callbacks);
@@ -413,9 +407,9 @@ namespace Loom
 
 	void PluginsPanel::Download(const std::string& repository, const std::string& name, const Callbacks& callbacks)
 	{
-		if (!IsFolderName(name))
+		if (!Plugins::IsRepository(repository) || !Plugins::IsFolderName(name))
 		{
-			Fail("No plugin name in " + repository);
+			Fail("Not a repository: " + repository);
 			return;
 		};
 

@@ -282,6 +282,29 @@ TEST_SUITE("Plugins")
 		CHECK(Loom::Plugins::NameOf("git@github.com:someone/tool.git") == "tool");
 	};
 
+	TEST_CASE("a repository git would read as more than one argument, or as an option, is refused")
+	{
+		CHECK(Loom::Plugins::IsRepository("https://github.com/someone/tool.git"));
+		CHECK(Loom::Plugins::IsRepository("file:///C:/Repos/Tool"));
+		CHECK_FALSE(Loom::Plugins::IsRepository(""));
+		CHECK_FALSE(Loom::Plugins::IsRepository("\"file:///C:/Repos/Tool\""));
+		CHECK_FALSE(Loom::Plugins::IsRepository("--upload-pack=evil"));
+		CHECK_FALSE(Loom::Plugins::IsRepository("https://host/a\nb"));
+	};
+
+	TEST_CASE("a plugin name is a folder that stays in Sources")
+	{
+		CHECK(Loom::Plugins::IsFolderName("loom-map-editor"));
+		CHECK_FALSE(Loom::Plugins::IsFolderName(""));
+		CHECK_FALSE(Loom::Plugins::IsFolderName("."));
+		CHECK_FALSE(Loom::Plugins::IsFolderName(".."));
+		CHECK_FALSE(Loom::Plugins::IsFolderName("Tool\""));
+		CHECK_FALSE(Loom::Plugins::IsFolderName("a/b"));
+		CHECK_FALSE(Loom::Plugins::IsFolderName("a\\b"));
+		CHECK_FALSE(Loom::Plugins::IsFolderName("C:"));
+		CHECK_FALSE(Loom::Plugins::IsFolderName("tool "));
+	};
+
 	TEST_CASE("a download goes in the user folder's Sources, under its name")
 	{
 		CHECK(Same(

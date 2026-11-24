@@ -65,6 +65,12 @@ namespace Loom
 		// The last path segment of a repository URL or path, without .git.
 		static std::string NameOf(const std::string& repository);
 
+		// Whether git can be handed it as one quoted argument, and not as an option.
+		static bool IsRepository(const std::string& repository);
+
+		// Whether it can be a folder under Sources, and stays in it.
+		static bool IsFolderName(const std::string& name);
+
 		// The project's extension= values, resolved against project_folder and lexically normal.
 		static std::vector<std::string> ProjectExtensions(const std::string& project_text, const std::filesystem::path& project_folder);
 

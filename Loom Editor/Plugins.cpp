@@ -313,6 +313,28 @@ namespace Loom
 		return std::string(name);
 	};
 
+	bool Plugins::IsRepository(const std::string& repository)
+	{
+		constexpr char option = '-';
+		constexpr char quote = '"';
+
+		return !repository.empty()
+			&& repository.front() != option
+			&& std::ranges::none_of(repository, [](const char c) { return c == quote || std::iscntrl(static_cast<unsigned char>(c)); });
+	};
+
+	bool Plugins::IsFolderName(const std::string& name)
+	{
+		constexpr std::string_view reserved = "<>:\"/\\|?*";
+		constexpr char space = ' ';
+		constexpr char dot = '.';
+
+		return !name.empty()
+			&& name.back() != space
+			&& name.back() != dot
+			&& std::ranges::none_of(name, [reserved](const char c) { return reserved.find(c) != std::string_view::npos || std::iscntrl(static_cast<unsigned char>(c)); });
+	};
+
 	#pragma endregion
 
 	#pragma region Project
