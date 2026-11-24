@@ -10,6 +10,7 @@
 #include "glm/glm.hpp"
 
 #include <atomic>
+#include <span>
 #include <vector>
 
 
@@ -38,6 +39,13 @@ namespace Loom
 		// this collider, where its transform has it now rather than where the
 		// last physics step left it.
 		bool Raycast(const Ray& ray, RaycastHit& hit, float maxDistance = INFINITE_DISTANCE);
+
+		// Raycast for many rays, tried side by side across the cores, each
+		// into the hit at its place. A hit that already names a collider is
+		// kept unless this one is met nearer along its ray, so the nearest of
+		// several colliders is found by asking each in turn, and one that
+		// names none is left so where its ray misses.
+		void Raycasts(std::span<const Ray> rays, std::span<RaycastHit> hits, float maxDistance = INFINITE_DISTANCE);
 
 		// What the collider covers now, as a box in world space.
 		Bounds WorldBounds() const;

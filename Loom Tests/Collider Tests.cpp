@@ -283,6 +283,95 @@ TEST_SUITE("ColliderTree")
 		CHECK_FALSE(scene.Raycast(ray, hit, 2.0f));
 	};
 
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "many rays cast at one collider together each find what one cast alone finds")
+	{
+		constexpr int RAYS = 500;
+		constexpr float SPREAD = 2.0f;
+		constexpr unsigned int SEED = 7;
+
+		Loom::Scene scene("many rays");
+		Pump();
+
+		Loom::SphereCollider* ball = Place<Loom::SphereCollider>(scene, glm::vec3(0.0f, 0.0f, -5.0f));
+		ball->GetGameObject()->transform.scale = glm::vec3(2.0f);
+
+		std::mt19937 dice(SEED);
+		std::uniform_real_distribution<float> across(-SPREAD, SPREAD);
+		std::vector<Loom::Ray> rays;
+
+		for (int ray = 0; ray < RAYS; ray++)
+		{
+			const float x = across(dice);
+
+			rays.push_back({ glm::vec3(x, across(dice), 0.0f), FORWARD });
+		};
+
+		std::vector<Loom::RaycastHit> together(rays.size());
+		ball->Raycasts(rays, together);
+
+		int found = 0;
+
+		for (size_t ray = 0; ray < rays.size(); ray++)
+		{
+			Loom::RaycastHit alone;
+			const bool hit = ball->Raycast(rays[ray], alone);
+
+			REQUIRE((together[ray].collider == ball) == hit);
+
+			if (!hit)
+			{
+				REQUIRE(together[ray].collider == nullptr);
+				continue;
+			};
+
+			found++;
+
+			REQUIRE(together[ray].distance == alone.distance);
+			REQUIRE(together[ray].point == alone.point);
+			REQUIRE(together[ray].normal == alone.normal);
+			REQUIRE(together[ray].gameObject == alone.gameObject);
+		};
+
+		CHECK(found > 0);
+		CHECK(found < RAYS);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a ray among many keeps a hit it came with unless this one is nearer, and a miss leaves it as it was")
+	{
+		Loom::Scene scene("rays kept");
+		Pump();
+
+		Loom::BoxCollider* near = Place<Loom::BoxCollider>(scene, glm::vec3(0.0f, 0.0f, -5.0f), "Near");
+		Loom::BoxCollider* far = Place<Loom::BoxCollider>(scene, glm::vec3(0.0f, 0.0f, -10.0f), "Far");
+		near->size = glm::vec3(2.0f);
+		far->size = glm::vec3(2.0f);
+
+		const std::vector<Loom::Ray> rays{ { glm::vec3(0.0f), FORWARD }, { glm::vec3(5.0f, 0.0f, 0.0f), FORWARD } };
+		std::vector<Loom::RaycastHit> hits(rays.size());
+
+		far->Raycasts(rays, hits);
+
+		CHECK(hits[0].collider == far);
+		CHECK(hits[0].distance == doctest::Approx(9.0f));
+		CHECK(hits[1].collider == nullptr);
+
+		near->Raycasts(rays, hits);
+
+		CHECK(hits[0].collider == near);
+		CHECK(hits[0].distance == doctest::Approx(4.0f));
+		CHECK(hits[1].collider == nullptr);
+
+		far->Raycasts(rays, hits);
+
+		CHECK(hits[0].collider == near);
+		CHECK(hits[0].distance == doctest::Approx(4.0f));
+
+		std::vector<Loom::RaycastHit> cutShort(rays.size());
+		near->Raycasts(rays, cutShort, 3.0f);
+
+		CHECK(cutShort[0].collider == nullptr);
+	};
+
 	#pragma endregion
 
 	#pragma region Tree Updates

@@ -1,5 +1,6 @@
 #include "Collider.h"
 
+#include "Jobs.h"
 #include "Simulation.h"
 
 #include "glm/gtc/constants.hpp"
@@ -60,6 +61,25 @@ namespace Loom
 		const glm::mat4 world = WorldOf(m_gameObject);
 
 		return RaycastAt(&world, ray, hit, maxDistance);
+	};
+
+	void Collider::Raycasts(std::span<const Ray> rays, std::span<RaycastHit> hits, float maxDistance)
+	{
+		constexpr size_t RAY_GRAIN = 64;
+
+		// Held throughout, and caught up once, so the pieces only read.
+		const std::unique_lock catching(ColliderTree::guard);
+		CatchUp();
+
+		const bool synced = m_tree && m_tree->Unmoved(*this);
+		const glm::mat4 world = synced ? glm::mat4(1.0f) : WorldOf(m_gameObject);
+
+		Jobs::For(std::min(rays.size(), hits.size()), RAY_GRAIN,
+			[this, &rays, &hits, &world, synced, maxDistance](size_t, size_t begin, size_t end)
+			{
+				for (size_t i = begin; i < end; i++)
+					RaycastAt(synced ? nullptr : &world, rays[i], hits[i], hits[i].collider ? hits[i].distance : maxDistance);
+			});
 	};
 
 	Bounds Collider::WorldBounds() const
