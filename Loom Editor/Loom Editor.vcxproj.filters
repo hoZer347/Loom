@@ -41,6 +41,12 @@
     <ClCompile Include="ExtensionLibrary.cpp">
       <Filter>Scripts</Filter>
     </ClCompile>
+    <ClCompile Include="Plugins.cpp">
+      <Filter>Scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="PluginsPanel.cpp">
+      <Filter>Scripts</Filter>
+    </ClCompile>
     <ClCompile Include="VisualStudio.cpp">
       <Filter>Scripts</Filter>
     </ClCompile>
@@ -221,6 +227,12 @@
       <Filter>Scripts</Filter>
     </ClInclude>
     <ClInclude Include="ExtensionLibrary.h">
+      <Filter>Scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="Plugins.h">
+      <Filter>Scripts</Filter>
+    </ClInclude>
+    <ClInclude Include="PluginsPanel.h">
       <Filter>Scripts</Filter>
     </ClInclude>
     <ClInclude Include="..\Loom UI\ExtensionRegistry.h">

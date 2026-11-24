@@ -151,6 +151,8 @@
     <ClCompile Include="HiddenProcess.cpp" />
     <ClCompile Include="ScriptLibrary.cpp" />
     <ClCompile Include="ExtensionLibrary.cpp" />
+    <ClCompile Include="Plugins.cpp" />
+    <ClCompile Include="PluginsPanel.cpp" />
     <ClCompile Include="VirtualFolders.cpp" />
     <ClCompile Include="FolderTree.cpp" />
     <ClCompile Include="SearchBar.cpp" />
@@ -220,6 +222,8 @@
     <ClInclude Include="HiddenProcess.h" />
     <ClInclude Include="ScriptLibrary.h" />
     <ClInclude Include="ExtensionLibrary.h" />
+    <ClInclude Include="Plugins.h" />
+    <ClInclude Include="PluginsPanel.h" />
     <ClInclude Include="..\Loom UI\ExtensionRegistry.h" />
     <ClInclude Include="ScriptFolders.h" />
     <ClInclude Include="FileTab.h" />

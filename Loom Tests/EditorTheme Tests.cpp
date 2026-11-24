@@ -32,7 +32,7 @@ TEST_SUITE("EditorTheme")
 			EditorPanels::Debug, EditorPanels::SceneData, EditorPanels::Console, EditorPanels::Shaders,
 			EditorPanels::Dialogues, EditorPanels::Sprites, EditorPanels::Model, EditorPanels::Palette,
 			EditorPanels::Stats, EditorPanels::Settings, EditorPanels::BuildSettings, EditorPanels::Tests,
-			EditorPanels::KeyBindings,
+			EditorPanels::KeyBindings, EditorPanels::Plugins,
 			ProjectTabs::Scenes, ProjectTabs::Scripts, ProjectTabs::TwoD, ProjectTabs::ThreeD,
 			ProjectTabs::Sounds, ProjectTabs::Fonts,
 		};

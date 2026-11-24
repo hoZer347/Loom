@@ -495,7 +495,7 @@ namespace Loom
 		constexpr const char* prefab_light = "Prefab Light";
 
 		// Panels docked as a tab beside another, each with the one it goes beside.
-		constexpr std::pair<const char*, const char*> side_windows[] = { { EditorPanels::KeyBindings, EditorPanels::Console }, { EditorPanels::BuildSettings, EditorPanels::Console }, { EditorPanels::Tests, EditorPanels::Console }, { EditorPanels::Palette, EditorPanels::Inspector } };
+		constexpr std::pair<const char*, const char*> side_windows[] = { { EditorPanels::KeyBindings, EditorPanels::Console }, { EditorPanels::BuildSettings, EditorPanels::Console }, { EditorPanels::Tests, EditorPanels::Console }, { EditorPanels::Plugins, EditorPanels::Console }, { EditorPanels::Palette, EditorPanels::Inspector } };
 
 		// The name ImGui::ShowDemoWindow gives its window.
 		constexpr const char* imgui_demo = "Dear ImGui Demo";
@@ -1285,7 +1285,7 @@ namespace Loom
 
 		const bool busy =
 			!m_scripts.IsIdle() || IsRefreshing() || m_opening || m_projectLoad ||
-			m_gameBuilder.GetStatus() == GameBuilder::Status::Building || m_webPlayer.IsBuilding() || m_tests.HasQueued() ||
+			m_gameBuilder.GetStatus() == GameBuilder::Status::Building || m_webPlayer.IsBuilding() || m_tests.HasQueued() || m_plugins.IsBusy() ||
 			(m_updateSaveFailed && !UnsavedWork().empty()) ||
 			ImGui::IsAnyItemActive() || ImGui::IsAnyMouseDown();
 
@@ -2414,6 +2414,7 @@ namespace Loom
 		ClickQueued();
 		PollScripts();
 		RunQueuedTests();
+		m_plugins.ApplyQueued(PluginCallbacks());
 		StepOpening();
 		PollRefresh();
 		ApplyUpdate();
@@ -2562,6 +2563,8 @@ namespace Loom
 		};
 
 		if (m_showTests)		m_tests.Draw(&m_showTests, { [this] { AskForAsset(AssetKind::Test, m_projectPath); }, [this](const std::string& file, int line) { OpenInVisualStudio(file, line); } });
+
+		if (m_showPlugins)		m_plugins.Draw(&m_showPlugins, PluginCallbacks());
 
 		if (m_showKeyBindings && m_keyBindings.Draw(&m_showKeyBindings, !m_projectFile.empty()))
 			SaveInputActions();
@@ -3129,6 +3132,7 @@ namespace Loom
 		ImGui::DockBuilderDockWindow(EditorPanels::KeyBindings, bottom);
 		ImGui::DockBuilderDockWindow(EditorPanels::BuildSettings, bottom);
 		ImGui::DockBuilderDockWindow(EditorPanels::Tests, bottom);
+		ImGui::DockBuilderDockWindow(EditorPanels::Plugins, bottom);
 
 		for (const ExtensionRegistry::Panel& panel : ExtensionRegistry::Panels())
 			ImGui::DockBuilderDockWindow(panel.title.c_str(), right);
@@ -3157,7 +3161,8 @@ namespace Loom
 			{ EditorPanels::Stats, &m_showStats, true },
 			{ EditorPanels::KeyBindings, &m_showKeyBindings, true },
 			{ EditorPanels::BuildSettings, &m_showBuildSettings, true },
-			{ EditorPanels::Tests, &m_showTests, true } };
+			{ EditorPanels::Tests, &m_showTests, true },
+			{ EditorPanels::Plugins, &m_showPlugins, false } };
 
 		for (ExtensionRegistry::Panel& panel : ExtensionRegistry::Panels())
 			panels.push_back({ panel.title.c_str(), &panel.shown, false });
@@ -5762,6 +5767,17 @@ namespace Loom
 		m_tests.RunQueued();
 		m_showTests = true;
 		m_focusTests = !m_tests.HasQueued();
+	};
+
+	PluginsPanel::Callbacks Editor::PluginCallbacks()
+	{
+		return {
+			[] { return extensionsFolder.empty() ? ExtensionLibrary::UserFolder() : extensionsFolder; },
+			[this] { return std::filesystem::path(m_projectFile); },
+			[] { return ProjectTemplate::EngineRoot(); },
+			[this](const std::filesystem::path& library) { m_extensions.Open(library); },
+			[this](const std::filesystem::path& library) { m_extensions.Close(library); },
+			[this](const std::vector<std::string>& files) { SetProjectExtensions(files); } };
 	};
 
 	void Editor::ClickQueued()

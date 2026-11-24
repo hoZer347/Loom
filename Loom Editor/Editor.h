@@ -22,6 +22,7 @@
 #include "EditorSettings.h"
 #include "ShaderEditor.h"
 #include "TestsPanel.h"
+#include "PluginsPanel.h"
 #include "ExtensionLibrary.h"
 #include "Shapes.h"
 #include "BuildSettings.h"
@@ -886,6 +887,9 @@ namespace Loom
 		void ClickQueued();
 		void RunQueuedTests();
 
+		// What the Plugins panel asks of the editor.
+		PluginsPanel::Callbacks PluginCallbacks();
+
 		#pragma endregion
 
 		#pragma region Assets
@@ -1603,6 +1607,7 @@ namespace Loom
 		bool m_showSettings = false;
 		bool m_showBuildSettings = true;
 		bool m_showTests = true;
+		bool m_showPlugins = false;
 		bool m_focusBuildSettings = false;
 
 #ifndef LOOM_FINAL
@@ -1712,6 +1717,7 @@ namespace Loom
 		SpriteEditor m_sprites;
 		ModelEditor m_models;
 		TestsPanel m_tests;
+		PluginsPanel m_plugins;
 
 		ExtensionLibrary m_extensions;
 
