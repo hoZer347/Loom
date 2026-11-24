@@ -280,7 +280,7 @@ vec3 LoomLight(vec3 normal)
 			MeshBatch batch;
 
 			for (GameObject* root : roots)
-				DrawCasters(*root, batch);
+				DrawCasters(*root, root->GetParent() ? root->GetParent()->WorldMatrix() : glm::mat4(1.0f), batch);
 
 			batch.Draw([this](Mesh& mesh, uint32_t program) { ReadyCaster(mesh, program); });
 
@@ -332,10 +332,12 @@ vec3 LoomLight(vec3 normal)
 		renderer.SetUniform(program, "u_lightViewProjection", m_view_projection);
 	};
 
-	void Light::DrawCasters(GameObject& gameObject, MeshBatch& batch) const
+	void Light::DrawCasters(GameObject& gameObject, const glm::mat4& above, MeshBatch& batch) const
 	{
 		if (gameObject.IsDisabled() || gameObject.IsHidden())
 			return;
+
+		const glm::mat4 world = gameObject.WorldMatrix(above);
 
 		// By type name, as GetComponent matches, since a script library's Mesh has its own type info.
 		for (ComponentBase* component : gameObject.GetComponents())
@@ -349,11 +351,11 @@ vec3 LoomLight(vec3 normal)
 				const Shader& shader = *mesh->material->shader;
 				const uint32_t program = mesh->ProgramFor(shader.shadow_id, shader.shadow_skinned_id);
 
-				if (!program || batch.Add(*mesh, program, shader.shadow_instanced_id))
+				if (!program || batch.Add(*mesh, program, shader.shadow_instanced_id, world))
 					continue;
 
 				ReadyCaster(*mesh, program);
-				mesh->Draw(program);
+				mesh->Draw(program, world);
 			}
 			else if (strcmp(component->GetTypeName(), typeid(Sprite).name()) == 0)
 			{
@@ -362,7 +364,7 @@ vec3 LoomLight(vec3 normal)
 			};
 
 		for (GameObject* child : gameObject.GetChildren())
-			DrawCasters(*child, batch);
+			DrawCasters(*child, world, batch);
 	};
 
 	#pragma endregion

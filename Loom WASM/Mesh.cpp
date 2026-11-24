@@ -281,11 +281,13 @@ namespace Loom
 
 		const uint32_t program = ProgramFor(material->shader->id, material->shader->skinned_id);
 
-		if (batch && batch->Add(*this, program, material->shader->instanced_id))
+		const glm::mat4 world = m_gameObject->DrawnMatrix();
+
+		if (batch && batch->Add(*this, program, material->shader->instanced_id, world))
 			return;
 
 		Ready(*this, program);
-		Draw(program);
+		Draw(program, world);
 
 		Renderer* renderer = Renderer::Get();
 
@@ -319,12 +321,17 @@ namespace Loom
 
 	void Mesh::Draw(uint32_t program)
 	{
+		Draw(program, m_gameObject->DrawnMatrix());
+	};
+
+	void Mesh::Draw(uint32_t program, const glm::mat4& world)
+	{
 		Renderer* renderer = Renderer::Get();
 
 		if (!renderer || !Keep(*renderer))
 			return;
 
-		renderer->SetUniform(program, "u_model", m_gameObject->WorldMatrix());
+		renderer->SetUniform(program, "u_model", world);
 		renderer->SetUniform(program, "u_seed", Seed(*m_gameObject));
 
 		if (m_handed.skinned)
@@ -384,9 +391,22 @@ namespace Loom
 		return farSide != CullFace::None ? farSide : HiddenSide();
 	};
 
+	Skin* Mesh::Bender()
+	{
+		const unsigned long long changes = GameObject::HierarchyChanges();
+
+		if (m_benderChanges != changes)
+		{
+			m_bender = m_gameObject->GetComponent<Skin>();
+			m_benderChanges = changes;
+		};
+
+		return m_bender;
+	};
+
 	Skin* Mesh::GpuSkin()
 	{
-		Skin* skin = m_gameObject->GetComponent<Skin>();
+		Skin* skin = Bender();
 
 		if (!skin || !IsDrawable())
 			return nullptr;
@@ -424,7 +444,7 @@ namespace Loom
 
 		Skin* const gpuSkin = GpuSkin();
 
-		if (Skin* skin = m_gameObject->GetComponent<Skin>())
+		if (Skin* skin = Bender())
 		{
 			if (m_deformed.size() != std::as_const(m_vertices)->size() || m_deformedFrame != Time::FrameCount())
 			{
@@ -755,7 +775,9 @@ namespace Loom
 
 	#pragma region Batching
 
-	bool MeshBatch::Add(Mesh& mesh, uint32_t program, uint32_t instanced)
+	std::vector<std::vector<float>> MeshBatch::spare;
+
+	bool MeshBatch::Add(Mesh& mesh, uint32_t program, uint32_t instanced, const glm::mat4& world)
 	{
 		Renderer* renderer = Renderer::Get();
 
@@ -768,24 +790,47 @@ namespace Loom
 
 		const uint64_t key = Mixed(Mixed(mesh.m_geometry, program), *std::as_const(mesh.primitive_id));
 		const auto [first, last] = m_byKey.equal_range(key);
-		const bool mirrored = glm::determinant(glm::mat3(mesh.m_gameObject->WorldMatrix())) < 0.0f;
+		const bool mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
 
 		for (auto found = first; found != last; ++found)
 			if (Alike(m_lots[found->second], mesh, program, mirrored))
 			{
-				m_lots[found->second].meshes.push_back(&mesh);
+				Join(m_lots[found->second], mesh, world);
 				return true;
 			};
 
 		m_byKey.emplace(key, m_lots.size());
-		m_lots.push_back({ program, instanced, mirrored, { &mesh } });
+		m_lots.push_back({ program, instanced, mirrored, &mesh, 0, {} });
+
+		if (!spare.empty())
+		{
+			m_lots.back().instances = std::move(spare.back());
+			spare.pop_back();
+		};
+
+		Join(m_lots.back(), mesh, world);
 
 		return true;
 	};
 
+	void MeshBatch::Join(Lot& lot, const Mesh& mesh, const glm::mat4& world)
+	{
+		const size_t before = lot.instances.size();
+
+		lot.instances.resize(before + Renderer::FloatsPerInstance);
+
+		float* const instance = lot.instances.data() + before;
+
+		std::copy_n(glm::value_ptr(world), MODEL_FLOATS, instance);
+		std::copy_n(glm::value_ptr(*std::as_const(mesh.material->color)), COLOR_FLOATS, instance + MODEL_FLOATS);
+		instance[MODEL_FLOATS + COLOR_FLOATS] = Seed(*mesh.m_gameObject);
+
+		lot.count++;
+	};
+
 	bool MeshBatch::Alike(const Lot& lot, const Mesh& mesh, uint32_t program, bool mirrored)
 	{
-		const Mesh& first = *lot.meshes.front();
+		const Mesh& first = *lot.first;
 		const Material& a = **first.material;
 		const Material& b = **mesh.material;
 
@@ -806,29 +851,26 @@ namespace Loom
 
 		for (Lot& lot : m_lots)
 		{
-			Mesh& first = *lot.meshes.front();
+			Mesh& first = *lot.first;
 
-			if (lot.meshes.size() == 1)
+			if (lot.count == 1)
 			{
 				ready(first, lot.program);
-				first.Draw(lot.program);
-				continue;
-			};
-
-			m_instances.clear();
-
-			for (const Mesh* mesh : lot.meshes)
+				first.Draw(lot.program, glm::make_mat4(lot.instances.data()));
+			}
+			else
 			{
-				const glm::mat4 model = mesh->m_gameObject->WorldMatrix();
-				const float* color = glm::value_ptr(*std::as_const(mesh->material->color));
-
-				m_instances.insert(m_instances.end(), glm::value_ptr(model), glm::value_ptr(model) + MODEL_FLOATS);
-				m_instances.insert(m_instances.end(), color, color + COLOR_FLOATS);
-				m_instances.push_back(Seed(*mesh->m_gameObject));
+				ready(first, lot.instanced);
+				renderer->DrawInstances(lot.instanced, *std::as_const(first.primitive_id), first.m_kept, lot.instances.data(), lot.count);
 			};
+		};
 
-			ready(first, lot.instanced);
-			renderer->DrawInstances(lot.instanced, *std::as_const(first.primitive_id), first.m_kept, m_instances.data(), lot.meshes.size());
+		// Last first, so the lots of a frame like this one take back the
+		// instances they filled, already as large as they need.
+		for (auto lot = m_lots.rbegin(); lot != m_lots.rend(); ++lot)
+		{
+			lot->instances.clear();
+			spare.push_back(std::move(lot->instances));
 		};
 
 		m_lots.clear();

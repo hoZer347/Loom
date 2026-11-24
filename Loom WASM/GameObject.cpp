@@ -16,6 +16,14 @@
 
 namespace Loom
 {
+	namespace
+	{
+		// The GameObject whose OnRender the render walk is calling, and its
+		// world matrix. Only the thread that draws reads or sets them.
+		const GameObject* s_drawn = nullptr;
+		const glm::mat4* s_drawnWorld = nullptr;
+	};
+
 	#pragma region Lifetime
 
 	GameObject::GameObject(
@@ -296,15 +304,30 @@ namespace Loom
 
 	void GameObject::Render()
 	{
+		Render(parent ? parent->WorldMatrix() : glm::mat4(1.0f));
+	};
+
+	void GameObject::Render(const glm::mat4& above)
+	{
 		if (m_disabled || m_hidden)
 			return;
 
-		if (m_threadID != Unprocessed)
+		const glm::mat4 world = WorldMatrix(above);
+
+		if (m_threadID != Unprocessed && !m_renderables.empty())
+		{
+			s_drawn = this;
+			s_drawnWorld = &world;
+
 			for (auto& renderable : m_renderables)
 				renderable->OnRender();
 
+			s_drawn = nullptr;
+			s_drawnWorld = nullptr;
+		};
+
 		for (auto& child : m_children)
-			child->Render();
+			child->Render(world);
 	};
 
 	void GameObject::Physics()
@@ -345,13 +368,18 @@ namespace Loom
 
 	glm::mat4 GameObject::WorldMatrix() const
 	{
-		if (!parent)
-			return LocalMatrix();
+		return parent ? WorldMatrix(parent->WorldMatrix()) : LocalMatrix();
+	};
 
+	glm::mat4 GameObject::WorldMatrix(const glm::mat4& above) const
+	{
 		// Under a parent that changes nothing, such as the scene's root.
-		const glm::mat4 above = parent->WorldMatrix();
-
 		return above == glm::mat4(1.0f) ? LocalMatrix() : above * LocalMatrix();
+	};
+
+	glm::mat4 GameObject::DrawnMatrix() const
+	{
+		return s_drawn == this ? *s_drawnWorld : WorldMatrix();
 	};
 
 	#pragma endregion

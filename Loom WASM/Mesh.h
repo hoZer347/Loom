@@ -74,6 +74,9 @@ namespace Loom
 		// u_joints, to a program from ProgramFor.
 		void Draw(uint32_t program);
 
+		// The same under a world matrix the caller has already.
+		void Draw(uint32_t program, const glm::mat4& world);
+
 		// Of a shader's program and its skinned twin, the one to draw this
 		// mesh with: the twin while a Skin bends it on the GPU.
 		uint32_t ProgramFor(uint32_t program, uint32_t skinned);
@@ -227,6 +230,13 @@ namespace Loom
 		// no skinned twin for its program or its shadow program.
 		Skin* GpuSkin();
 
+		// The Skin on its GameObject, looked for again only once some
+		// GameObject's components have changed, since every pass asks.
+		Skin* Bender();
+
+		Skin* m_bender = nullptr;
+		std::optional<unsigned long long> m_benderChanges;
+
 		// The faces its material leaves out, seen through its world matrix.
 		CullFace HiddenSide();
 
@@ -325,9 +335,9 @@ namespace Loom
 		// Readies a program to draw a mesh, as the pass would before drawing it alone.
 		typedef std::function<void(Mesh& mesh, uint32_t program)> Ready;
 
-		// Whether the mesh joined, to be drawn with program, or with instanced
-		// among others alike.
-		bool Add(Mesh& mesh, uint32_t program, uint32_t instanced);
+		// Whether the mesh joined, to be drawn under world with program, or
+		// with instanced among others alike.
+		bool Add(Mesh& mesh, uint32_t program, uint32_t instanced, const glm::mat4& world);
 
 		// Draws what joined and empties the batch.
 		void Draw(const Ready& ready);
@@ -340,11 +350,20 @@ namespace Loom
 			uint32_t program;
 			uint32_t instanced;
 			bool mirrored;
-			std::vector<Mesh*> meshes;
+
+			// The one that began the lot, which those after it are alike.
+			Mesh* first;
+			size_t count;
+
+			// Each one's model matrix, colour and seed.
+			std::vector<float> instances;
 		};
 
 		// Whether the mesh, mirrored or not, can be drawn as one of the lot.
 		static bool Alike(const Lot& lot, const Mesh& mesh, uint32_t program, bool mirrored);
+
+		// Adds the mesh under world to the lot's instances.
+		static void Join(Lot& lot, const Mesh& mesh, const glm::mat4& world);
 
 		// In the order their first meshes joined.
 		std::vector<Lot> m_lots;
@@ -352,8 +371,10 @@ namespace Loom
 		// Into m_lots, by what their meshes' geometry, program and primitive hash to.
 		std::unordered_multimap<uint64_t, size_t> m_byKey;
 
-		// Each instance's model matrix and colour, for the lot being drawn.
-		std::vector<float> m_instances;
+		// The emptied instances of lots drawn before, which the next lots
+		// fill rather than grow their own from nothing. Every batch shares
+		// them, since a pass makes a batch of its own each frame.
+		static std::vector<std::vector<float>> spare;
 	};
 
 	#pragma endregion

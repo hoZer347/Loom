@@ -5,17 +5,23 @@
 #include "ComponentRegistry.h"
 #include "GameObject.h"
 #include "Light.h"
+#include "Material.h"
+#include "Mesh.h"
 #include "Scene.h"
 #include "SceneSerializer.h"
+#include "Shaders.h"
 
 #include "glm/glm.hpp"
 
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <algorithm>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using LoomTests::Pump;
 using LoomTests::RecordingRenderer;
@@ -188,6 +194,84 @@ TEST_SUITE("Light")
 		CHECK(constant > 0.0f);
 		CHECK(clamp < 0.0f);
 		CHECK(renderer.depthBiases.back() == std::tuple<float, float, float>{ 0.0f, 0.0f, 0.0f });
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "the shadow pass draws each caster where every parent above it puts it, as an instance or alone")
+	{
+		constexpr float TURN = 90.0f;
+		constexpr size_t INSTANCES = 3;
+
+		RecordingRenderer renderer;
+
+		std::istringstream source(
+			"// ===SETTINGS===\nshadows = on\n"
+			"// ===VERTEX===\nuniform mat4 u_model;\nvoid main() { }\n"
+			"// ===FRAGMENT===\nuniform vec3 u_color;\nvoid main() { }\n");
+		Loom::Shader shader("nested casters", source);
+
+		REQUIRE(shader.shadow_instanced_id != 0);
+
+		Loom::Scene scene("nested casters");
+		Pump();
+
+		Loom::Light* light = scene.Attach<Loom::Light>();
+
+		Loom::GameObject* outer = scene.AddChild("Outer");
+		outer->transform.position = glm::vec3(4.0f, 0.0f, 0.0f);
+		outer->transform.rotation = glm::vec3(0.0f, TURN, 0.0f);
+
+		Loom::GameObject* inner = outer->AddChild("Inner");
+		inner->transform.position = glm::vec3(0.0f, 2.0f, 1.0f);
+		inner->transform.scale = glm::vec3(2.0f);
+
+		const auto add = [&shader](Loom::GameObject* under, const glm::vec3& position, const std::vector<float>& vertices)
+		{
+			Loom::GameObject* holder = under->AddChild("Caster");
+			holder->transform.position = position;
+
+			Loom::Material* material = holder->Attach<Loom::Material>();
+			material->shader = &shader;
+
+			Loom::Mesh* mesh = holder->Attach<Loom::Mesh>(Loom::Mesh::Triangles);
+			mesh->m_vertices = vertices;
+
+			return holder;
+		};
+
+		const std::vector<float> triangle(9, 1.0f);
+		const std::vector<float> other(9, 2.0f);
+
+		const std::vector<Loom::GameObject*> alike
+		{
+			add(&scene.GetRoot(), glm::vec3(1.0f, 0.0f, 0.0f), triangle),
+			add(outer, glm::vec3(0.0f, 0.0f, 3.0f), triangle),
+			add(inner, glm::vec3(0.0f, 5.0f, 0.0f), triangle),
+		};
+		const Loom::GameObject* alone = add(inner, glm::vec3(6.0f, 0.0f, 0.0f), other);
+		Pump();
+
+		SUBCASE("from the scene's root")
+		{
+			light->RenderShadowMap({ &scene.GetRoot() });
+
+			REQUIRE(renderer.instanceModels.size() == INSTANCES);
+			CHECK(LoomTests::Alike(renderer.matrices["u_model"], alone->WorldMatrix()));
+
+			for (const Loom::GameObject* holder : alike)
+				CHECK(std::any_of(
+					renderer.instanceModels.begin(),
+					renderer.instanceModels.end(),
+					[world = holder->WorldMatrix()](const glm::mat4& model) { return LoomTests::Alike(model, world); }));
+		};
+
+		SUBCASE("from a root that has parents of its own")
+		{
+			light->RenderShadowMap({ inner });
+
+			CHECK(renderer.instanceModels.empty());
+			CHECK(renderer.drawn.size() == 2);
+			CHECK(LoomTests::Alike(renderer.matrices["u_model"], alone->WorldMatrix()));
+		};
 	};
 
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a light shines along its GameObject's -Z, turned by its parents")

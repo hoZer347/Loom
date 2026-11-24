@@ -14,6 +14,7 @@
 
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -39,6 +40,17 @@ namespace LoomTests
 		0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f,
 		0.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f,  0.0f, 1.0f, 0.0f,
 		1.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f,  0.0f, 0.0f, 1.0f };
+
+	// Whether each float of one matrix is within EPSILON of the other's.
+	inline bool Alike(const glm::mat4& one, const glm::mat4& other)
+	{
+		for (int column = 0; column < glm::mat4::length(); column++)
+			for (int row = 0; row < glm::vec4::length(); row++)
+				if (std::abs(one[column][row] - other[column][row]) > EPSILON)
+					return false;
+
+		return true;
+	};
 
 	#pragma region Pumping and Fixtures
 

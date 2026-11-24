@@ -406,6 +406,146 @@ TEST_SUITE("Mesh")
 
 			CHECK(renderer.drawn == std::vector<uint32_t>{ id, id });
 		};
+
+		SUBCASE("a Skin attached once they have been drawn as instances")
+		{
+			scene.Render();
+			renderer.drawn.clear();
+
+			for (Loom::GameObject* holder : holders)
+				holder->Attach<Loom::Skin>();
+
+			Pump();
+			scene.Render();
+
+			CHECK(renderer.drawn == std::vector<uint32_t>{ id, id });
+		};
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a mesh is drawn where every parent above it puts it, as an instance or alone, as they move and as it changes parent")
+	{
+		constexpr float TURN = 90.0f;
+		constexpr size_t INSTANCES = 3;
+
+		RecordingRenderer renderer;
+
+		std::istringstream source(
+			"// ===VERTEX===\nuniform mat4 u_model;\nvoid main() { }\n"
+			"// ===FRAGMENT===\nuniform vec3 u_color;\nvoid main() { }\n");
+		Loom::Shader shader("placed by parents", source);
+
+		REQUIRE(shader.instanced_id != 0);
+
+		Loom::Scene scene("placed by parents");
+		Pump();
+
+		Loom::GameObject* outer = scene.AddChild("Outer");
+		outer->transform.position = glm::vec3(4.0f, 0.0f, 0.0f);
+		outer->transform.rotation = glm::vec3(0.0f, TURN, 0.0f);
+
+		Loom::GameObject* inner = outer->AddChild("Inner");
+		inner->transform.position = glm::vec3(0.0f, 2.0f, 1.0f);
+		inner->transform.scale = glm::vec3(2.0f);
+
+		const auto add = [&shader](Loom::GameObject* under, const glm::vec3& position, const std::vector<float>& vertices)
+		{
+			Loom::GameObject* holder = under->AddChild("Shape");
+			holder->transform.position = position;
+
+			Loom::Material* material = holder->Attach<Loom::Material>();
+			material->shader = &shader;
+
+			Loom::Mesh* mesh = holder->Attach<Loom::Mesh>(Loom::Mesh::Triangles);
+			mesh->m_vertices = vertices;
+
+			return holder;
+		};
+
+		const std::vector<float> triangle(9, 1.0f);
+		const std::vector<float> other(9, 2.0f);
+
+		// Three alike at each depth, drawn as instances, and one unlike them, drawn alone.
+		const std::vector<Loom::GameObject*> alike
+		{
+			add(&scene.GetRoot(), glm::vec3(1.0f, 0.0f, 0.0f), triangle),
+			add(outer, glm::vec3(0.0f, 0.0f, 3.0f), triangle),
+			add(inner, glm::vec3(0.0f, 5.0f, 0.0f), triangle),
+		};
+		Loom::GameObject* alone = add(inner, glm::vec3(6.0f, 0.0f, 0.0f), other);
+		Pump();
+
+		// Whether the frame drew each mesh under its GameObject's world matrix.
+		const auto placed =
+			[&]()
+			{
+				renderer.instanceModels.clear();
+				renderer.matrices.clear();
+				scene.Render();
+
+				if (renderer.instanceModels.size() != INSTANCES || !LoomTests::Alike(renderer.matrices["u_model"], alone->WorldMatrix()))
+					return false;
+
+				for (const Loom::GameObject* holder : alike)
+					if (std::none_of(
+						renderer.instanceModels.begin(),
+						renderer.instanceModels.end(),
+						[world = holder->WorldMatrix()](const glm::mat4& model) { return LoomTests::Alike(model, world); }))
+						return false;
+
+				return true;
+			};
+
+		CHECK(placed());
+
+		// Not where it would be under no parents.
+		CHECK_FALSE(LoomTests::Alike(alone->WorldMatrix(), alone->LocalMatrix()));
+
+		outer->transform.position = glm::vec3(-3.0f, 1.0f, 2.0f);
+		inner->transform.rotation = glm::vec3(TURN, 0.0f, 0.0f);
+
+		CHECK(placed());
+
+		alone->SetParent(outer);
+		alike.back()->SetParent(&scene.GetRoot());
+		Pump();
+
+		CHECK(placed());
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a mesh drawn outside a frame's walk is drawn where it is in the world")
+	{
+		RecordingRenderer renderer;
+
+		std::istringstream source(
+			"// ===VERTEX===\nuniform mat4 u_model;\nvoid main() { }\n"
+			"// ===FRAGMENT===\nuniform vec3 u_color;\nvoid main() { }\n");
+		Loom::Shader shader("drawn by hand", source);
+
+		Loom::Scene scene("drawn by hand");
+		Pump();
+
+		Loom::GameObject* parent = scene.AddChild("Parent");
+		parent->transform.position = glm::vec3(0.0f, 7.0f, 0.0f);
+
+		Loom::GameObject* holder = parent->AddChild("Shape");
+		holder->transform.position = glm::vec3(2.0f, 0.0f, 0.0f);
+
+		Loom::Material* material = holder->Attach<Loom::Material>();
+		material->shader = &shader;
+
+		Loom::Mesh* mesh = holder->Attach<Loom::Mesh>(Loom::Mesh::Triangles);
+		mesh->m_vertices = std::vector<float>(9, 1.0f);
+		Pump();
+
+		mesh->Draw(shader.id);
+		CHECK(LoomTests::Alike(renderer.matrices["u_model"], holder->WorldMatrix()));
+
+		// A frame's walk leaves nothing behind for a later draw to pick up.
+		scene.Render();
+		parent->transform.position = glm::vec3(-5.0f, 0.0f, 3.0f);
+
+		mesh->Draw(shader.id);
+		CHECK(LoomTests::Alike(renderer.matrices["u_model"], holder->WorldMatrix()));
 	};
 
 	#pragma endregion

@@ -105,6 +105,7 @@ namespace Loom
 			// OnAttach reaching for another - are siblings as soon as they exist,
 			// not a frame later.
 			m_components.emplace_back(component);
+			hierarchy_changes++;
 			Touch();
 
 			// What has to wait is the work that runs them: the update and render
@@ -264,6 +265,15 @@ namespace Loom
 		// Every ancestor's local matrix applied over this one's.
 		[[nodiscard]] glm::mat4 WorldMatrix() const;
 
+		// The same from its parent's world matrix, for a walk down the tree
+		// that has it already.
+		[[nodiscard]] glm::mat4 WorldMatrix(const glm::mat4& above) const;
+
+		// The world matrix to draw with. While Scene::Render calls this
+		// GameObject's OnRender it is the one that walk worked out from the
+		// parent's on its way down, so drawing costs each GameObject one.
+		[[nodiscard]] glm::mat4 DrawnMatrix() const;
+
 		#pragma endregion
 
 	protected:
@@ -333,6 +343,10 @@ namespace Loom
 		void GatherFixedUpdates(std::vector<ComponentBase*>& updates);
 
 		void Render();
+
+		// Under a parent whose world matrix is above.
+		void Render(const glm::mat4& above);
+
 		void Physics();
 
 		#pragma endregion

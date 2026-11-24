@@ -310,6 +310,21 @@ TEST_SUITE("GameObject")
 		CHECK(true); // Ticking a component with no overrides must not reach into GL.
 	};
 
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "attaching a component counts as a change to the hierarchy at once")
+	{
+		Loom::Scene scene("attach counted");
+		Pump();
+
+		Loom::GameObject* holder = scene.AddChild("Holder");
+		Pump();
+
+		// What looks a component up once per change must look again before the next Pump.
+		const unsigned long long before = Loom::GameObject::HierarchyChanges();
+		holder->Attach<Probe<>>();
+
+		CHECK(Loom::GameObject::HierarchyChanges() > before);
+	};
+
 	#pragma endregion
 
 	#pragma region Hierarchy
