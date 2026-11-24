@@ -91,7 +91,7 @@ if ($slot -and $result -eq 0 -and -not $TestArgs)
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Loom Tests\update-editor-library.ps1')
     $result = $LASTEXITCODE
 
-    foreach ($script in 'extension-reload.ps1', 'project-extensions.ps1')
+    foreach ($script in 'extension-reload.ps1', 'project-extensions.ps1', 'plugins-panel.ps1')
     {
         if ($result -ne 0) { break }
 
