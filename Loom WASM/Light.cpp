@@ -100,11 +100,12 @@ vec4 LoomLightSpace(vec4 world)
 
 // The same, read from out along a world space normal on the side facing the
 // light, so a sheet lit from behind reads from in front of it all the same;
-// a normal of zeros reads from the surface itself.
-vec4 LoomLightSpace(vec4 world, vec3 normal)
+// a normal of zeros reads from the surface itself. The projection is
+// orthographic, so offsetting in world space is adding the offset projected.
+vec4 LoomOffsetLightSpace(vec4 lightSpace, vec3 normal)
 {
 	if (dot(normal, normal) == 0.0)
-		return LoomLightSpace(world);
+		return lightSpace;
 
 	// Depth in the shadow map grows away from the light along this.
 	vec3 fromLight = normalize(vec3(u_lightViewProjection[0][2], u_lightViewProjection[1][2], u_lightViewProjection[2][2]));
@@ -113,7 +114,7 @@ vec4 LoomLightSpace(vec4 world, vec3 normal)
 	vec3 toLight = facing > 0.0 ? -unit : unit;
 	float slope = sqrt(max(1.0 - facing * facing, 0.0));
 
-	return u_lightViewProjection * (world + vec4(toLight * u_shadowTexel * (LOOM_NORMAL_OFFSET_TEXELS + LOOM_SLOPE_OFFSET_TEXELS * slope), 0.0));
+	return lightSpace + u_lightViewProjection * vec4(toLight * u_shadowTexel * (LOOM_NORMAL_OFFSET_TEXELS + LOOM_SLOPE_OFFSET_TEXELS * slope), 0.0);
 }
 )";
 
@@ -170,7 +171,7 @@ float LoomDiffuse(vec3 normal)
 
 vec3 LoomLight(vec3 normal, vec4 lightSpace)
 {
-	return vec3(u_ambient) + LoomDiffuse(normal) * LoomShadow(lightSpace) * u_lightColor;
+	return vec3(u_ambient) + LoomDiffuse(normal) * LoomShadow(LoomOffsetLightSpace(lightSpace, normal)) * u_lightColor;
 }
 
 vec3 LoomLight(vec3 normal)
@@ -409,7 +410,10 @@ vec3 LoomLight(vec3 normal)
 
 	std::string Light::FragmentLibrary(const std::string& source)
 	{
-		return VertexLibrary(source) + (Calls(source, { "LoomShadow", "LoomLight" }) ? FRAGMENT_LIBRARY : "");
+		if (!Calls(source, { "LoomShadow", "LoomLight" }))
+			return VertexLibrary(source);
+
+		return LIGHT_SPACE_LIBRARY + std::string(FRAGMENT_LIBRARY);
 	};
 
 	#pragma endregion

@@ -303,12 +303,12 @@ TEST_SUITE("Shader")
 	{
 		const Loom::Shader::Stages stages = Loom::Shader::Assemble("// ===SETTINGS===\nshading = on\nshadows = on\n" + FRAGMENT);
 
-		CHECK(stages.vertex.find("loom_LightSpace = LoomLightSpace(loom_world, loom_Normal);") != std::string::npos);
+		CHECK(stages.vertex.find("loom_LightSpace = LoomLightSpace(loom_world);") != std::string::npos);
 		CHECK(stages.vertex.find("uniform mat4 u_lightViewProjection;") != std::string::npos);
-		CHECK(stages.fragment.find("FragColor.rgb *= LoomLight(loom_normal, loom_lightSpace);") != std::string::npos);
-		// A mesh without normals reads its shadow out along the face instead.
-		CHECK(stages.fragment.find(": LoomLightSpace(vec4(loom_World, 1.0), loom_face);") != std::string::npos);
-		CHECK(stages.fragment.find("uniform mat4 u_lightViewProjection;") != std::string::npos);
+		// LoomLight offsets the lookup along the normal that lights the fragment, face or vertex.
+		CHECK(stages.fragment.find("FragColor.rgb *= LoomLight(loom_normal, loom_LightSpace);") != std::string::npos);
+		CHECK(stages.fragment.find("LoomLightSpace(vec4(loom_World") == std::string::npos);
+		CHECK(Count(stages.fragment, "uniform mat4 u_lightViewProjection;") == 1);
 
 		// The pass is the vertex stage as it was before shading wrapped it.
 		CHECK(stages.shadowVertex.find("void main()\n{\n\tgl_Position = u_viewProjection * u_model") != std::string::npos);

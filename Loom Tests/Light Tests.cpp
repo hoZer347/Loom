@@ -331,6 +331,33 @@ TEST_SUITE("Light")
 		CHECK(Loom::Light::FragmentLibrary("v = LoomLightSpace(world);").find("vec4 LoomLightSpace(") != std::string::npos);
 	};
 
+	TEST_CASE("a fragment stage that lights itself gets the light space uniforms once, and the normal offset")
+	{
+		const auto count = [](const std::string& text, const std::string& what)
+		{
+			size_t found = 0;
+
+			for (size_t at = text.find(what); at != std::string::npos; at = text.find(what, at + what.size()))
+				found++;
+
+			return found;
+		};
+
+		for (const char* call : { "c = LoomLight(n, l);", "s = LoomShadow(l);", "c = LoomLight(n, LoomLightSpace(w));" })
+		{
+			const std::string fragment = Loom::Light::FragmentLibrary(call);
+
+			CHECK(count(fragment, "uniform mat4 u_lightViewProjection;") == 1);
+			CHECK(count(fragment, "uniform float u_shadowTexel;") == 1);
+			CHECK(count(fragment, "vec4 LoomLightSpace(vec4 world)") == 1);
+		};
+
+		// The offset follows the normal LoomLight is given, and no overload takes one.
+		const std::string fragment = Loom::Light::FragmentLibrary("c = LoomLight(n, l);");
+		CHECK(fragment.find("LoomShadow(LoomOffsetLightSpace(lightSpace, normal))") != std::string::npos);
+		CHECK(fragment.find("vec4 LoomLightSpace(vec4 world, vec3 normal)") == std::string::npos);
+	};
+
 	// What counts is a call to that exact name, however it is spaced.
 	TEST_CASE("only a whole function name followed by a call brings the library in")
 	{

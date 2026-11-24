@@ -178,7 +178,7 @@ bool LoomDitheredOut(float alpha)
 				"\tloom_Normal = transpose(inverse(mat3(u_model))) * aNormal;\n";
 
 			if (shadows)
-				shaded += "\tloom_LightSpace = LoomLightSpace(loom_world, loom_Normal);\n";
+				shaded += "\tloom_LightSpace = LoomLightSpace(loom_world);\n";
 
 			return shaded + "}\n";
 		};
@@ -195,17 +195,13 @@ bool LoomDitheredOut(float alpha)
 			if (shadows)
 				shaded += "in vec4 loom_LightSpace;\n";
 
-			// Screen-space slope gives a flat normal, which a mesh without normals also reads its shadow along.
-			const std::string lightSpace = "\tvec4 loom_lightSpace = dot(loom_Normal, loom_Normal) > 0.0 ? loom_LightSpace : LoomLightSpace(vec4(loom_World, 1.0), loom_face);\n";
-
 			return shaded +
 				"\nvoid main()\n{\n"
 				"\tloom_main();\n\n"
 				"\tvec3 loom_face = normalize(cross(dFdx(loom_World), dFdy(loom_World)));\n"
 				"\tvec3 loom_normal = dot(loom_Normal, loom_Normal) > 0.0 ? normalize(loom_Normal) : loom_face;\n"
 				"\tloom_normal = dot(loom_normal, loom_face) < 0.0 ? -loom_normal : loom_normal;\n\n" +
-				(shadows ? lightSpace : "") +
-				"\t" + color[1].str() + ".rgb *= LoomLight(loom_normal" + (shadows ? ", loom_lightSpace" : "") + ");\n"
+				"\t" + color[1].str() + ".rgb *= LoomLight(loom_normal" + (shadows ? ", loom_LightSpace" : "") + ");\n"
 				"}\n";
 		};
 

@@ -41,11 +41,15 @@ namespace Loom
 	*     fragment: float LoomShadow(vec4 lightSpace)
 	*                 how much light reaches the fragment, 0 to 1
 	*               vec3 LoomLight(vec3 normal, vec4 lightSpace)
-	*                 ambient plus the shadowed diffuse, to multiply a colour by
+	*                 ambient plus the shadowed diffuse, to multiply a colour by.
+	*                 It reads the shadow a little out along normal (a world
+	*                 space normal, zeros for none), so it is the normal that
+	*                 lights the fragment that keeps a surface from shadowing
+	*                 itself, however the vertex stage got lightSpace
 	*               vec3 LoomLight(vec3 normal)
 	*                 the same, unshadowed
-	* - That GLSL declares u_lightViewProjection, u_lightDirection, u_lightColor,
-	*   u_ambient, u_shadowMap and u_shadowsOff, so a stage that uses it must
+	* - That GLSL declares u_lightViewProjection, u_shadowTexel,
+	*   u_lightDirection, u_lightColor, u_ambient, u_shadowMap and u_shadowsOff, so a stage that uses it must
 	*   not declare them
 	* - A Material with shadows off is left out of the shadow map, and
 	*   LoomShadow answers fully lit for it
@@ -81,8 +85,9 @@ namespace Loom
 
 		// The GLSL to put in front of a stage's source: the library above when
 		// the source calls into it, otherwise nothing, so a shader that never
-		// lights itself carries no shadow sampler. A fragment stage may call
-		// LoomLightSpace too.
+		// lights itself carries no shadow sampler. A fragment stage that calls
+		// LoomLight or LoomShadow gets the light space uniforms too, and may call
+		// LoomLightSpace.
 		static std::string VertexLibrary(const std::string& source);
 		static std::string FragmentLibrary(const std::string& source);
 

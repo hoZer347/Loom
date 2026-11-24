@@ -197,6 +197,43 @@ namespace
 		"out vec4 FragColor;\n"
 		"void main() { FragColor = vec4(u_color, 1.0); }\n";
 
+	// The same, lit by the shader itself through the light's library, as a
+	// project's own lit shader does: shadow read in the vertex stage along
+	// the mesh's normal, light by the normal or, without one, the face's.
+	const std::string SELF_LIT_SHADOWED =
+		"// ===SETTINGS===\n"
+		"shading = on\n"
+		"shadows = on\n"
+		"// ===VERTEX===\n"
+		"layout(location = 0) in vec3 aPos;\n"
+		"layout(location = 2) in vec3 aNormal;\n"
+		"uniform mat4 u_model;\n"
+		"uniform mat4 u_viewProjection;\n"
+		"out vec3 v_world;\n"
+		"out vec3 v_normal;\n"
+		"out vec4 v_lightSpace;\n"
+		"void main()\n"
+		"{\n"
+		"\tvec4 world = u_model * vec4(aPos, 1.0);\n"
+		"\tv_world = world.xyz;\n"
+		"\tv_normal = transpose(inverse(mat3(u_model))) * aNormal;\n"
+		"\tv_lightSpace = LoomLightSpace(world);\n"
+		"\tgl_Position = u_viewProjection * world;\n"
+		"}\n"
+		"// ===FRAGMENT===\n"
+		"uniform vec3 u_color;\n"
+		"in vec3 v_world;\n"
+		"in vec3 v_normal;\n"
+		"in vec4 v_lightSpace;\n"
+		"out vec4 FragColor;\n"
+		"void main()\n"
+		"{\n"
+		"\tvec3 face = normalize(cross(dFdx(v_world), dFdy(v_world)));\n"
+		"\tvec3 normal = dot(v_normal, v_normal) > 0.0 ? normalize(v_normal) : face;\n"
+		"\tnormal = dot(normal, face) < 0.0 ? -normal : normal;\n"
+		"\tFragColor = vec4(u_color * LoomLight(normal, v_lightSpace), 1.0);\n"
+		"}\n";
+
 	// Big enough that a shadow map texel spans a few pixels at the contact.
 	constexpr glm::ivec2 CONTACT_SIZE{ 640, 360 };
 
@@ -220,8 +257,14 @@ namespace
 	// by rotation, for as long as it lives, with or without mesh normals.
 	struct Contact
 	{
-		Contact(const std::string& name, const glm::vec3& position, const glm::vec3& rotation, bool normals) :
-			m_source(LIT),
+		Contact(
+			const std::string& name,
+			const std::string& source,
+			const glm::vec3& position,
+			const glm::vec3& rotation,
+			bool normals
+		) :
+			m_source(source),
 			m_shader(name, m_source),
 			m_scene(name)
 		{
@@ -357,7 +400,7 @@ namespace
 		{
 			INFO("the plane draws its ", sides == Loom::Material::Front ? "top" : "underside");
 
-			Contact contact("Render - one-sided caster on " + backend, POSITION, ROTATION, true);
+			Contact contact("Render - one-sided caster on " + backend, LIT, POSITION, ROTATION, true);
 			contact.sun->transform.rotation = Loom::Light::RotationAlong(DIRECTION);
 			contact.plane_material->sides = sides;
 
@@ -378,7 +421,11 @@ namespace
 	// Seen from under the plane, the sphere is in the plane's shadow right up
 	// to it; seen from above, what nothing stands between and the light is lit
 	// just as with no shadows at all, with no acne.
-	void CheckContact(RenderFixture& fixture, const std::string& backend)
+	void CheckContact(
+		RenderFixture& fixture,
+		const std::string& source,
+		const std::string& backend
+	)
 	{
 		const ClearedTo cleared(CLEAR);
 
@@ -416,7 +463,7 @@ namespace
 				const bool saved = &direction == LIGHTS && normals;
 
 				{
-					Contact contact("Render - shadow at a contact from under, on " + backend, UNDER_POSITION, UNDER_ROTATION, normals);
+					Contact contact("Render - shadow at a contact from under, on " + backend, source, UNDER_POSITION, UNDER_ROTATION, normals);
 					contact.sun->transform.rotation = Loom::Light::RotationAlong(direction);
 					const Image image = fixture.Frame();
 
@@ -447,7 +494,7 @@ namespace
 				};
 
 				{
-					Contact contact("Render - shadow at a contact from above, on " + backend, ABOVE_POSITION, ABOVE_ROTATION, normals);
+					Contact contact("Render - shadow at a contact from above, on " + backend, source, ABOVE_POSITION, ABOVE_ROTATION, normals);
 
 					contact.sun->transform.rotation = Loom::Light::RotationAlong(direction);
 					// No ambient, so nothing lit reaches white and hides acne.
@@ -673,14 +720,26 @@ TEST_SUITE("Render")
 
 	TEST_CASE_FIXTURE(ContactFixture, "a shadow reaches right up to the caster a surface pokes through, with no acne on the open caster, on OpenGL")
 	{
-		CheckContact(*this, "OpenGL");
+		CheckContact(*this, LIT, "OpenGL");
 	};
 
 	TEST_CASE_FIXTURE(VulkanContactFixture, "a shadow reaches right up to the caster a surface pokes through, with no acne on the open caster, on Vulkan")
 	{
 		REQUIRE(Loom::Engine::backend == Loom::Backend::Vulkan);
 
-		CheckContact(*this, "Vulkan");
+		CheckContact(*this, LIT, "Vulkan");
+	};
+
+	TEST_CASE_FIXTURE(ContactFixture, "a shader that lights itself has the same shadow up to a caster and no acne, with or without normals, on OpenGL")
+	{
+		CheckContact(*this, SELF_LIT_SHADOWED, "OpenGL, lit by itself");
+	};
+
+	TEST_CASE_FIXTURE(VulkanContactFixture, "a shader that lights itself has the same shadow up to a caster and no acne, with or without normals, on Vulkan")
+	{
+		REQUIRE(Loom::Engine::backend == Loom::Backend::Vulkan);
+
+		CheckContact(*this, SELF_LIT_SHADOWED, "Vulkan, lit by itself");
 	};
 
 	TEST_CASE_FIXTURE(ContactFixture, "a one-sided plane casts from the side it draws and lets light through the side it hides, on OpenGL")
