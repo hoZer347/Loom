@@ -42,15 +42,14 @@ namespace Loom
 	*                 how much light reaches the fragment, 0 to 1
 	*               vec3 LoomLight(vec3 normal, vec4 lightSpace)
 	*                 ambient plus the shadowed diffuse, to multiply a colour by.
-	*                 It reads the shadow a little out along normal (a world
-	*                 space normal, zeros for none), so it is the normal that
-	*                 lights the fragment that keeps a surface from shadowing
-	*                 itself, however the vertex stage got lightSpace
+	*                 It reads the shadow a little out along the world space
+	*                 normal it lights, zeros for none, so a surface does not
+	*                 shadow itself
 	*               vec3 LoomLight(vec3 normal)
 	*                 the same, unshadowed
 	* - That GLSL declares u_lightViewProjection, u_shadowTexel,
-	*   u_lightDirection, u_lightColor, u_ambient, u_shadowMap and u_shadowsOff, so a stage that uses it must
-	*   not declare them
+	*   u_lightDirection, u_lightColor, u_ambient, u_shadowMap and
+	*   u_shadowsOff, so a stage that uses it must not declare them
 	* - A Material with shadows off is left out of the shadow map, and
 	*   LoomShadow answers fully lit for it
 	*/
