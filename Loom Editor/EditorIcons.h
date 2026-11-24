@@ -37,7 +37,7 @@ namespace Loom
 		constexpr const char* BuildSettings = "🔨 Build Settings###Build Settings";
 		constexpr const char* Tests = "🧪 Tests###Tests";
 		constexpr const char* Plugins = "🔌 Plugins###Plugins";
-		constexpr const char* KeyBindings ="⌨ Key Bindings###Key Bindings";
+		constexpr const char* KeyBindings = "⌨ Key Bindings###Key Bindings";
 
 		// The part of a title after ###.
 		constexpr std::string_view IdOf(std::string_view title)

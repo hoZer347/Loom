@@ -105,7 +105,7 @@ namespace Loom
 		{
 			const std::string prefix = std::string(ProjectTemplate::extension_key) + '=';
 
-			while (!line.empty() && line.back() == carriage_return)
+			while (!line.empty() && (line.back() == carriage_return || line.back() == line_end))
 				line.remove_suffix(1);
 
 			if (!line.starts_with(prefix) || line.size() == prefix.size())
@@ -202,6 +202,9 @@ namespace Loom
 			{
 				const std::string name = file.substr(0, file.size() - std::string_view(manifest_extension).size());
 				const nlohmann::json json = ReadJson(entry.path());
+
+				if (!json.is_object())
+					continue;
 
 				manifests[Lower(name)] = { entry.path(), StringOf(json, source_key), StringOf(json, library_key) };
 				names.emplace(Lower(name), name);
