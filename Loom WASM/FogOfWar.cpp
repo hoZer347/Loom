@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <string>
 
 
 namespace Loom
@@ -16,13 +17,48 @@ namespace Loom
 		// Floats in a texel.
 		constexpr size_t TEXEL_FLOATS = 4;
 
+		constexpr char GRID_CODE[] = R"(
+uniform vec2 u_gridOrigin;
+uniform float u_cellSize;
+uniform vec2 u_gridCells;
+uniform float u_recordsStart;
+uniform sampler2D u_agents;
+
+vec4 Texel(int index)
+{
+	return texelFetch(u_agents, ivec2(index % DATA_WIDTH, index / DATA_WIDTH), 0);
+}
+
+float Inside(vec2 point, float outside)
+{
+	vec2 cell = floor((point - u_gridOrigin) / u_cellSize);
+
+	if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, u_gridCells)))
+		return outside;
+
+	vec4 entry = Texel(int(cell.y * u_gridCells.x + cell.x));
+	int first = int(u_recordsStart) + int(entry.x);
+	int count = int(entry.y);
+	float inside = outside;
+
+	for (int i = 0; i < count; i++)
+	{
+		vec4 record = Texel(first + i);
+
+		inside = max(inside, record.z - distance(point, record.xy));
+	}
+
+	return inside;
+}
+)";
+
 		glm::ivec2 CellOf(glm::vec2 point, glm::vec2 origin, float cellSize, glm::ivec2 cells)
 		{
 			return glm::clamp((glm::ivec2)glm::floor((point - origin) / cellSize), glm::ivec2(0), cells - 1);
 		};
 	};
 
-	FogOfWarGrid FogOfWarGrid::Build(std::span<const Revealer> revealers)
+	FogOfWarGrid FogOfWarGrid::Build(std::span<const Revealer> revealers, float margin)
 	{
 		FogOfWarGrid grid;
 
@@ -36,9 +72,11 @@ namespace Loom
 			if (!(revealer.range > 0.0f))
 				continue;
 
-			low = glm::min(low, revealer.position - revealer.range);
-			high = glm::max(high, revealer.position + revealer.range);
-			largest = std::max(largest, revealer.range);
+			const float reach = revealer.range + margin;
+
+			low = glm::min(low, revealer.position - reach);
+			high = glm::max(high, revealer.position + reach);
+			largest = std::max(largest, reach);
 			any = true;
 		};
 
@@ -60,8 +98,9 @@ namespace Loom
 				if (!(revealer.range > 0.0f))
 					continue;
 
-				const glm::ivec2 first = CellOf(revealer.position - revealer.range, grid.origin, grid.cellSize, grid.cells);
-				const glm::ivec2 last = CellOf(revealer.position + revealer.range, grid.origin, grid.cellSize, grid.cells);
+				const float reach = revealer.range + margin;
+				const glm::ivec2 first = CellOf(revealer.position - reach, grid.origin, grid.cellSize, grid.cells);
+				const glm::ivec2 last = CellOf(revealer.position + reach, grid.origin, grid.cellSize, grid.cells);
 
 				for (int z = first.y; z <= last.y; z++)
 					for (int x = first.x; x <= last.x; x++)
@@ -94,6 +133,11 @@ namespace Loom
 		grid.texels.resize(std::max<size_t>(1, (grid.texels.size() + rowFloats - 1) / rowFloats) * rowFloats, 0.0f);
 
 		return grid;
+	};
+
+	std::string FogOfWarGrid::ShaderCode()
+	{
+		return "const int DATA_WIDTH = " + std::to_string(DataWidth) + ";\n" + GRID_CODE;
 	};
 
 	bool FogOfWarGrid::Reveals(glm::vec2 point) const

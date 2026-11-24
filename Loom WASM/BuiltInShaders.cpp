@@ -204,37 +204,48 @@ shading = off
 shadows = off
 )";
 
-		// Reads the state layer FogOfWarHost's vertex pass keeps: explored, then revealed.
+		// Reads the state layer FogOfWarHost's vertex pass keeps, the most each vertex has been inside a range.
 		const std::string FOG_VERTEX = std::string(R"(
 // ===VERTEX===
 
 layout(location = 0) in vec3 aPos;
-UV_)") + std::to_string(FogOfWarHost::StateLayer) + R"(<vec2>;
+UV_)") + std::to_string(FogOfWarHost::StateLayer) + R"(<float>;
 
 uniform mat4 u_model;
 uniform mat4 u_viewProjection;
 
-out vec2 v_state;
+out float v_explored;
+out vec2 v_ground;
 
 void main()
 {
-	v_state = UV_)" + std::to_string(FogOfWarHost::StateLayer) + R"(;
-	gl_Position = u_viewProjection * u_model * vec4(aPos, 1.0);
+	vec4 world = u_model * vec4(aPos, 1.0);
+
+	v_explored = UV_)" + std::to_string(FogOfWarHost::StateLayer) + R"(;
+	v_ground = world.xz;
+	gl_Position = u_viewProjection * world;
 }
 )";
 
-		constexpr char FOG_FRAGMENT[] = R"(
+		// How far inside a range each pixel is now comes from the grid itself, so the edge is round at any resolution.
+		const std::string FOG_FRAGMENT = R"(
 // ===FRAGMENT===
-
+)" + FogOfWarGrid::ShaderCode() + R"(
 uniform float u_exploredOpacity;
+uniform float u_margin;
+uniform float u_edge;
 
-in vec2 v_state;
+in float v_explored;
+in vec2 v_ground;
 
 out vec4 FragColor;
 
 void main()
 {
-	float alpha = (1.0 - v_state.y) * mix(1.0, u_exploredOpacity, v_state.x);
+	float inside = Inside(v_ground, -u_edge);
+	float revealed = clamp(inside / u_edge, 0.0, 1.0);
+	float explored = clamp(max(v_explored - u_margin, inside) / u_edge, 0.0, 1.0);
+	float alpha = (1.0 - revealed) * mix(1.0, u_exploredOpacity, explored);
 
 	FragColor = vec4(0.0, 0.0, 0.0, alpha);
 }
@@ -261,7 +272,7 @@ void main()
 				{ "Loom/UnlitTextured.shader", Joined(UNLIT_SETTINGS, TEXTURE_VERTEX, TEXTURE_FRAGMENT) },
 				{ "Loom/Transparent.shader", Joined(TRANSPARENT_SETTINGS, COLOR_VERTEX, TRANSPARENT_FRAGMENT) },
 				{ "Loom/Glow.shader", Joined(GLOW_SETTINGS, COLOR_VERTEX, GLOW_FRAGMENT) },
-				{ "Loom/Fog.shader", Joined(FOG_SETTINGS, FOG_VERTEX.c_str(), FOG_FRAGMENT) },
+				{ "Loom/Fog.shader", Joined(FOG_SETTINGS, FOG_VERTEX.c_str(), FOG_FRAGMENT.c_str()) },
 				{ "Loom/Bloom.loompixel", BLOOM_PASS },
 			};
 

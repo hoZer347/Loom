@@ -46,55 +46,37 @@ namespace Loom
 		constexpr size_t MATRIX_FLOATS = 16;
 		constexpr char REVEALS_WORD[] = "reveals";
 
-		// Runs once for each fog vertex: reveals it from the grid of the frame, and remembers it was.
+		// Runs once for each fog vertex: the most it has ever been inside a
+		// range, carried over from the margin it was last written with.
 		constexpr char PASS_CODE[] = R"(
 uniform mat4 u_model;
-uniform vec2 u_gridOrigin;
-uniform float u_cellSize;
-uniform vec2 u_gridCells;
-uniform float u_recordsStart;
-uniform float u_edge;
-uniform sampler2D u_agents;
-
-vec4 Texel(int index)
-{
-	return texelFetch(u_agents, ivec2(index % DATA_WIDTH, index / DATA_WIDTH), 0);
-}
-
-float Revealed(vec2 point)
-{
-	vec2 cell = floor((point - u_gridOrigin) / u_cellSize);
-
-	if (any(lessThan(cell, vec2(0.0))) || any(greaterThanEqual(cell, u_gridCells)))
-		return 0.0;
-
-	vec4 entry = Texel(int(cell.y * u_gridCells.x + cell.x));
-	int first = int(u_recordsStart) + int(entry.x);
-	int count = int(entry.y);
-	float revealed = 0.0;
-
-	for (int i = 0; i < count; i++)
-	{
-		vec4 record = Texel(first + i);
-
-		revealed = max(revealed, clamp((record.z - distance(point, record.xy)) / u_edge, 0.0, 1.0));
-	}
-
-	return revealed;
-}
+uniform float u_margin;
+uniform float u_marginBefore;
 
 uvec4 VertexPass(vec3 position, uvec4 words)
 {
-	float revealed = Revealed((u_model * vec4(position, 1.0)).xz);
-	float explored = max(uintBitsToFloat(words.x), revealed > 0.0 ? 1.0 : 0.0);
+	float now = Inside((u_model * vec4(position, 1.0)).xz, -u_margin) + u_margin;
+	float before = uintBitsToFloat(words.x);
+	float explored = before > 0.0 ? max(before - u_marginBefore + u_margin, 0.0) : 0.0;
 
-	return uvec4(floatBitsToUint(explored), floatBitsToUint(revealed), 0u, 0u);
+	return uvec4(floatBitsToUint(max(explored, now)), 0u, 0u, 0u);
 }
 )";
 
 		std::string PassSource()
 		{
-			return "const int DATA_WIDTH = " + std::to_string(FogOfWarGrid::DataWidth) + ";\n" + PASS_CODE;
+			return FogOfWarGrid::ShaderCode() + PASS_CODE;
+		};
+
+		void SetGrid(Renderer& renderer, uint32_t program, const FogOfWarGrid& grid, uint32_t texture)
+		{
+			const glm::vec2 cells = glm::vec2(grid.cells);
+
+			renderer.SetUniform(program, "u_gridOrigin", UniformType::Vec2, glm::value_ptr(grid.origin));
+			renderer.SetUniform(program, "u_cellSize", grid.cellSize);
+			renderer.SetUniform(program, "u_gridCells", UniformType::Vec2, glm::value_ptr(cells));
+			renderer.SetUniform(program, "u_recordsStart", (float)grid.recordsStart);
+			renderer.SetTexture(program, "u_agents", texture);
 		};
 
 		std::string Trimmed(const std::string& text)
@@ -547,7 +529,16 @@ uvec4 VertexPass(vec3 position, uvec4 words)
 			if (TeamReveals(agent->team))
 				revealers.push_back({ agent->Ground(), (*std::as_const(agent->range)).Value() });
 
-		const FogOfWarGrid grid = FogOfWarGrid::Build(revealers);
+		float margin = 0.0f;
+
+		for (FogOfWarHost* host : s_all)
+			if (host->In(scene) && host->Active())
+			{
+				host->Refresh();
+				margin = std::max(margin, host->Margin());
+			}
+
+		const FogOfWarGrid grid = FogOfWarGrid::Build(revealers, margin);
 
 		for (FogOfWarAgent* agent : sighted)
 			agent->Hide(!TeamReveals(agent->team) && !grid.Reveals(agent->Ground()));
@@ -557,38 +548,42 @@ uvec4 VertexPass(vec3 position, uvec4 words)
 				host->Update(grid);
 	};
 
+	float FogOfWarHost::Margin() const
+	{
+		if (m_gameObject == nullptr)
+			return 0.0f;
+
+		const glm::mat4 model = m_gameObject->WorldMatrix();
+		const float scale = std::max({ glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[1])), glm::length(glm::vec3(model[2])) });
+
+		return m_builtResolution * scale;
+	};
+
 	void FogOfWarHost::Update(const FogOfWarGrid& grid)
 	{
 		Renderer* renderer = Renderer::Get();
-
-		Refresh();
 
 		if (!renderer || m_failed || !m_kept || !m_pass || !m_texture || m_vertexCount == 0)
 			return;
 
 		const glm::mat4 model = m_gameObject->WorldMatrix();
-		const float softEdge = std::max(*std::as_const(edge), MIN_EDGE);
+		const float margin = Margin();
 
-		if (!m_stateStale && grid == m_gridHanded && model == m_modelHanded && softEdge == m_edgeHanded)
+		if (!m_stateStale && grid == m_gridHanded && model == m_modelHanded && margin == m_marginHanded)
 			return;
 
 		if (m_stateStale || grid.texels != m_gridHanded.texels)
 			renderer->SetDataTexture(m_texture, FogOfWarGrid::DataWidth, grid.Height(), grid.texels.data());
 
-		const glm::vec2 cells = glm::vec2(grid.cells);
-
+		SetGrid(*renderer, m_pass, grid, m_texture);
 		renderer->SetUniform(m_pass, "u_model", model);
-		renderer->SetUniform(m_pass, "u_gridOrigin", UniformType::Vec2, glm::value_ptr(grid.origin));
-		renderer->SetUniform(m_pass, "u_cellSize", grid.cellSize);
-		renderer->SetUniform(m_pass, "u_gridCells", UniformType::Vec2, glm::value_ptr(cells));
-		renderer->SetUniform(m_pass, "u_recordsStart", (float)grid.recordsStart);
-		renderer->SetUniform(m_pass, "u_edge", softEdge);
-		renderer->SetTexture(m_pass, "u_agents", m_texture);
+		renderer->SetUniform(m_pass, "u_margin", margin);
+		renderer->SetUniform(m_pass, "u_marginBefore", m_marginHanded);
 		renderer->RunVertexPass(m_pass, m_kept, StateLayer);
 
 		m_gridHanded = grid;
 		m_modelHanded = model;
-		m_edgeHanded = softEdge;
+		m_marginHanded = margin;
 		m_stateStale = false;
 	};
 
@@ -608,7 +603,7 @@ uvec4 VertexPass(vec3 position, uvec4 words)
 	{
 		Renderer* renderer = Renderer::Get();
 
-		if (!renderer || m_failed || !m_kept || m_vertexCount == 0)
+		if (!renderer || m_failed || !m_kept || !m_texture || m_vertexCount == 0)
 			return;
 
 		Shader* shader = Material::SharedShader(ShaderPath);
@@ -628,8 +623,11 @@ uvec4 VertexPass(vec3 position, uvec4 words)
 
 		const uint32_t program = shader->id;
 
+		SetGrid(*renderer, program, m_gridHanded, m_texture);
 		renderer->SetUniform(program, "u_model", m_gameObject->WorldMatrix());
 		renderer->SetUniform(program, "u_exploredOpacity", *std::as_const(exploredOpacity));
+		renderer->SetUniform(program, "u_margin", m_marginHanded);
+		renderer->SetUniform(program, "u_edge", std::max(*std::as_const(edge), MIN_EDGE));
 		Scene::ApplyView(program);
 
 		renderer->SetCullFace(CullFace::None);

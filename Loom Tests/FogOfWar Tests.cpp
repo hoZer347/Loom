@@ -15,6 +15,7 @@
 #include "Shaders.h"
 
 #include "glm/glm.hpp"
+#include "glm/gtc/constants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -495,7 +496,6 @@ TEST_SUITE("FogOfWar")
 
 				corners[i] = glm::vec3(vertex[0], vertex[1], vertex[2]);
 				CHECK(vertex[POSITION_FLOATS] == 0.0f);
-				CHECK(vertex[POSITION_FLOATS + 1] == 0.0f);
 			};
 
 			for (size_t i = 0; i < CORNERS; i++)
@@ -548,8 +548,10 @@ TEST_SUITE("FogOfWar")
 		CHECK(renderer.passRuns.size() == 2);
 		CHECK(data.sets == 2);
 
-		const Loom::FogOfWarGrid grid = Loom::FogOfWarGrid::Build(std::vector<Loom::Revealer>{ { glm::vec2(1.0f, 0.0f), 2.0f } });
+		const float margin = *std::as_const(host->resolution);
+		const Loom::FogOfWarGrid grid = Loom::FogOfWarGrid::Build(std::vector<Loom::Revealer>{ { glm::vec2(1.0f, 0.0f), 2.0f } }, margin);
 
+		CHECK(renderer.floats.at("u_margin") == doctest::Approx(margin));
 		CHECK(data.texels == grid.texels);
 		CHECK(renderer.floats.at("u_cellSize") == doctest::Approx(grid.cellSize));
 		CHECK(renderer.floats.at("u_recordsStart") == doctest::Approx((float)grid.recordsStart));
@@ -725,6 +727,78 @@ namespace
 		CHECK(explored->IsHiding());
 		CHECK_FALSE(revealed->IsHiding());
 	};
+
+	// Fine enough that the ring's samples are pixels apart.
+	constexpr glm::ivec2 FINE_SIZE{ 640, 360 };
+
+	// Triangles far longer than the fog's soft edge, around a player between their corners.
+	constexpr float COARSE_RESOLUTION = 2.0f;
+	constexpr float SHARP_EDGE = 0.25f;
+	constexpr glm::vec3 OFF_CORNER(0.6f, 0.0f, 0.35f);
+
+	// How far either side of the soft edge the ground is checked.
+	constexpr float RING_SLACK = 0.1f;
+	constexpr int RING_SAMPLES = 48;
+	constexpr int CLEAR_LOWEST = 230;
+	constexpr int DARK_HIGHEST = 25;
+
+	// Fog cut coarser than its soft edge, round one player: whatever the
+	// angle, the ground just inside the range is clear and just outside dark.
+	void SmoothRing(RenderFixture& fixture, const std::string& name)
+	{
+		const Playing playing(true);
+
+		Loom::Shader& shader = *Loom::Material::SharedShader(UNLIT);
+
+		Loom::Scene scene(name);
+		Pump();
+
+		Loom::GameObject* eye = scene.AddChild("Camera");
+		Loom::GameObject* ground = scene.AddChild("Ground");
+		Pump();
+
+		Loom::Camera* camera = eye->Attach<Loom::Camera>();
+		eye->transform.position = glm::vec3(0.0f, CAMERA_HEIGHT, 0.0f);
+		eye->transform.rotation = LOOK_DOWN;
+
+		Flat(*ground, shader, FOG_GROUND_SIDE, 0.0f, glm::vec3(1.0f));
+
+		Loom::FogOfWarHost* host = ground->Attach<Loom::FogOfWarHost>();
+		host->resolution = COARSE_RESOLUTION;
+		host->edge = SHARP_EDGE;
+		Pump();
+
+		AgentAt(scene, "Player", OFF_CORNER, REVEAL_RANGE);
+
+		fixture.Frame();
+
+		const Image image = fixture.Frame();
+
+		image.Save(name);
+
+		for (int i = 0; i < RING_SAMPLES; i++)
+		{
+			const float angle = glm::two_pi<float>() * (float)i / (float)RING_SAMPLES;
+			const glm::vec3 out(std::cos(angle), 0.0f, std::sin(angle));
+
+			const glm::ivec2 inside = PixelOf(*camera, image, OFF_CORNER + out * (REVEAL_RANGE - SHARP_EDGE - RING_SLACK));
+			const glm::ivec2 outside = PixelOf(*camera, image, OFF_CORNER + out * (REVEAL_RANGE + RING_SLACK));
+
+			CAPTURE(i);
+			CHECK((int)image.At(inside.x, inside.y).r >= CLEAR_LOWEST);
+			CHECK((int)image.At(outside.x, outside.y).r <= DARK_HIGHEST);
+		};
+	};
+
+	struct FineFogFixture : RenderFixture
+	{
+		FineFogFixture() : RenderFixture(FINE_SIZE) { };
+	};
+
+	struct FineVulkanFogFixture : RenderFixture
+	{
+		FineVulkanFogFixture() : RenderFixture(FINE_SIZE, Loom::Backend::Vulkan) { };
+	};
 };
 
 TEST_SUITE("FogOfWar")
@@ -737,6 +811,16 @@ TEST_SUITE("FogOfWar")
 	TEST_CASE_FIXTURE(VulkanFogFixture, "on Vulkan the fog draws the three states as on OpenGL")
 	{
 		ThreeStates(*this, "FogOfWar - three states, Vulkan");
+	};
+
+	TEST_CASE_FIXTURE(FineFogFixture, "the fog's edge is round and sharp however coarse its triangles")
+	{
+		SmoothRing(*this, "FogOfWar - smooth edge");
+	};
+
+	TEST_CASE_FIXTURE(FineVulkanFogFixture, "on Vulkan the fog's edge is round and sharp however coarse its triangles")
+	{
+		SmoothRing(*this, "FogOfWar - smooth edge, Vulkan");
 	};
 };
 

@@ -40,7 +40,8 @@ namespace Loom
 	*   just the same, so what is hidden and what is dark agree exactly
 	* - texels, DataWidth to a row, row by row from texel 0: first one per cell,
 	*   (first record, record count, 0, 0), then from recordsStart the records,
-	*   (x, z, range, 0), each revealer once for every cell its circle overlaps
+	*   (x, z, range, 0), each revealer once for every cell its circle, widened
+	*   by the margin it was built with, overlaps
 	* - A point outside the cells is revealed by nothing, and one inside is
 	*   revealed by the records of its own cell alone
 	*/
@@ -52,12 +53,19 @@ namespace Loom
 		// The most cells across either way, so a wide map keeps a small texture.
 		static constexpr int MaxCellsAcross = 32;
 
-		// Sorts the revealers whose range is above zero into cells. With none,
-		// there are no cells and a single zero texel.
-		static FogOfWarGrid Build(std::span<const Revealer> revealers);
+		// Sorts the revealers whose range is above zero into cells, each into
+		// every cell within margin of its range. With none, there are no cells
+		// and a single zero texel.
+		static FogOfWarGrid Build(std::span<const Revealer> revealers, float margin = 0.0f);
 
 		// Whether the point, in world x and z, is within range of a revealer.
 		bool Reveals(glm::vec2 point) const;
+
+		// GLSL that reads the grid as Reveals does: its uniforms, u_gridOrigin,
+		// u_cellSize, u_gridCells, u_recordsStart and the u_agents data texture,
+		// and Inside(point, outside), how far the point is inside the nearest
+		// range, never below outside.
+		static std::string ShaderCode();
 
 		// Rows the texels fill when laid DataWidth to a row.
 		int Height() const { return (int)((texels.size() / 4 + DataWidth - 1) / DataWidth); };
@@ -87,9 +95,11 @@ namespace Loom
 	* - Builds the fog from the triangles of every Mesh under it, in its own
 	*   space, cut small enough that no edge is longer than Resolution. Whatever
 	*   holds a FogOfWarAgent, and what is under it, is left out
-	* - Each fog vertex remembers, on the GPU, whether it has been explored,
-	*   which never goes down, and whether it is revealed now, with a soft edge.
-	*   The GPU updates them once a frame with nothing read back
+	* - Each fog vertex keeps, on the GPU, the most it has ever been inside a
+	*   revealer's range, which never goes down, and each pixel reads how far
+	*   inside one it is now from the grid itself, so the soft edge is as round
+	*   and as sharp as asked however coarse the fog. The GPU updates them once
+	*   a frame with nothing read back
 	* - Teams are listed one to a line, a name and "reveals" after the ones
 	*   whose agents clear the fog. Agents of a team that does not reveal are
 	*   hidden unless a revealing agent is in range of them
@@ -149,9 +159,10 @@ namespace Loom
 		// The most vertices a fog holds.
 		static constexpr uint32_t MaxVertices = 1000000;
 
-		// The layer on each fog vertex: explored, then revealed, as floats.
+		// The layer on each fog vertex: the most it has been inside a range,
+		// as a float raised by Margin() and never below 0, so 0 is unexplored.
 		static constexpr uint32_t StateLayer = 4660;
-		static constexpr uint32_t StateWords = 2;
+		static constexpr uint32_t StateWords = 1;
 
 		// The built-in shader the fog is drawn with.
 		static constexpr char ShaderPath[] = "Loom/Fog.shader";
@@ -211,7 +222,13 @@ namespace Loom
 		// Whether it and every GameObject above it are enabled.
 		bool Active() const;
 
-		// Sets the vertices' state from the grid, unless nothing would change.
+		// The longest a fog triangle's side is in the world, the furthest
+		// outside a range a vertex can be while a pixel of its triangle is in
+		// it, so the most outside one its state tells apart.
+		float Margin() const;
+
+		// Sets the vertices' state from the grid, built with at least Margin(),
+		// unless nothing would change.
 		void Update(const FogOfWarGrid& grid);
 
 		void Draw();
@@ -231,7 +248,7 @@ namespace Loom
 		// What the GPU was last handed, which is not handed over again.
 		FogOfWarGrid m_gridHanded;
 		glm::mat4 m_modelHanded{ 1.0f };
-		float m_edgeHanded = 0.0f;
+		float m_marginHanded = 0.0f;
 		bool m_stateStale = true;
 
 		mutable std::vector<Team> m_parsed;
