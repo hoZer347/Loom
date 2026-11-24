@@ -224,6 +224,9 @@
     <ClCompile Include="TestsPanel Performance Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="Fleet Performance Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="Physics Performance Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

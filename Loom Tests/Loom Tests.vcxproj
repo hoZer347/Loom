@@ -239,6 +239,7 @@
     <ClCompile Include="Collider Tests.cpp" />
     <ClCompile Include="ColliderGizmos Tests.cpp" />
     <ClCompile Include="MeshCollider Tests.cpp" />
+    <ClCompile Include="Fleet Performance Tests.cpp" />
     <ClCompile Include="Physics Performance Tests.cpp" />
     <ClCompile Include="SceneHistory Performance Tests.cpp" />
     <ClCompile Include="Skin Performance Tests.cpp" />
