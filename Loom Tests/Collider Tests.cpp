@@ -566,6 +566,106 @@ TEST_SUITE("ColliderTree")
 
 	#pragma endregion
 
+	#pragma region Ray Slabs
+
+	TEST_CASE("RaySlabs enters a box where Bounds::IntersectRay does, one box at a time or four at once")
+	{
+		constexpr int RAYS = 2000;
+		constexpr unsigned SEED = 47;
+		constexpr float SPREAD = 10.0f;
+		constexpr float MOST_SIZE = 6.0f;
+		constexpr float LEAST_SIZE = 0.1f;
+
+		// One ray in so many runs straight along an axis, where a slab is never crossed.
+		constexpr int ALONG_AXIS_EVERY = 4;
+
+		std::mt19937 random(SEED);
+		std::uniform_real_distribution<float> place(-SPREAD, SPREAD);
+		std::uniform_real_distribution<float> size(LEAST_SIZE, MOST_SIZE);
+		std::uniform_int_distribution<int> axes(0, Loom::BoundsQuad::AXES - 1);
+
+		int agreed = 0;
+		int entered = 0;
+		int missed = 0;
+		int inside = 0;
+		int cut = 0;
+
+		for (int i = 0; i < RAYS; i++)
+		{
+			Loom::BoundsQuad quad;
+
+			for (int box = 0; box < Loom::BoundsQuad::BOXES; box++)
+			{
+				const glm::vec3 corner(place(random), place(random), place(random));
+				quad.Set(box, { corner, corner + glm::vec3(size(random), size(random), size(random)) });
+			};
+
+			// From inside the first box now and then.
+			const bool within = i % 3 == 0;
+			const glm::vec3 origin = within
+				? quad.At(0).Center()
+				: glm::vec3(place(random), place(random), place(random));
+
+			glm::vec3 direction = glm::normalize(glm::vec3(place(random), place(random), place(random)));
+
+			if (i % ALONG_AXIS_EVERY == 0)
+			{
+				direction = glm::vec3(0.0f);
+				direction[axes(random)] = i % 2 == 0 ? 1.0f : -1.0f;
+			};
+
+			const Loom::Ray ray{ origin, direction };
+			const Loom::RaySlabs slabs(ray);
+
+			// No further than the second box's middle, so that some are cut off.
+			const float reach = glm::length(quad.At(1).Center() - origin);
+
+			float entries[Loom::BoundsQuad::BOXES];
+			const int crossed = slabs.Entries(quad, reach, entries);
+
+			bool same = true;
+
+			for (int box = 0; box < Loom::BoundsQuad::BOXES; box++)
+			{
+				const Loom::Bounds bounds = quad.At(box);
+
+				float entry = 0.0f;
+				float exit = 0.0f;
+				int axis = 0;
+				const bool hit = bounds.IntersectRay(ray, entry, exit, axis) && exit >= 0.0f;
+
+				const float alone = slabs.Entry(bounds);
+
+				same = same
+					&& hit == (alone != Loom::RaySlabs::MISSED)
+					&& (!hit || alone == doctest::Approx(entry).epsilon(EPSILON));
+
+				const bool bit = (crossed >> box & 1) != 0;
+
+				same = same
+					&& bit == (hit && alone <= reach)
+					&& (!bit || entries[box] == alone);
+
+				entered += hit;
+				missed += !hit;
+				inside += hit && entry < 0.0f;
+				cut += hit && !bit;
+			};
+
+			agreed += same;
+		};
+
+		// Every kind of answer came up.
+		CHECK(entered > 0);
+		CHECK(missed > 0);
+		CHECK(inside > 0);
+		CHECK(cut > 0);
+
+		CHECK(agreed == RAYS);
+	};
+
+	#pragma endregion
+
 	#pragma region Threads
 
 	// Without -pthread, emscripten's std::thread throws rather than running

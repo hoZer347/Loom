@@ -59,16 +59,8 @@ namespace Loom
 
 		#pragma region Queries
 
-		// The inverse direction along a parallel axis, so its slab is never crossed.
-		constexpr float PARALLEL = 1e30f;
-
-		// Shuffles bringing y and z to the first lane, and the first three lanes' sign mask.
-		constexpr int Y_LANE = 1;
-		constexpr int Z_LANE = 2;
+		// The first three lanes' sign mask.
 		constexpr int AXIS_LANES = 0b0111;
-
-		// What a ray's entry into a node it misses is taken as.
-		constexpr float MISSED = std::numeric_limits<float>::infinity();
 
 		// Deep enough for a balanced tree, so a raycast never touches the heap.
 		constexpr size_t INLINE_PENDING = 64;
@@ -337,57 +329,13 @@ namespace Loom
 	{
 		SmallStack<Pending, INLINE_PENDING> pending;
 
-		// Slabs are crossed at (plane - origin) / direction, so the division is done once.
-		glm::vec3 inverse;
-
-		for (int axis = 0; axis < glm::vec3::length(); axis++)
-		{
-			const float along = ray.direction[axis];
-			inverse[axis] = along != 0.0f ? 1.0f / along : std::copysign(PARALLEL, along);
-		};
-
-		const glm::vec3 origin = ray.origin;
-
-#if defined(_M_X64) || defined(__SSE2__)
-		// All three axes at once; the fourth lane is never read.
-		const __m128 from = _mm_setr_ps(origin.x, origin.y, origin.z, 0.0f);
-		const __m128 across = _mm_setr_ps(inverse.x, inverse.y, inverse.z, 0.0f);
+		const RaySlabs slabs(ray);
 
 		const auto entering =
-			[this, &from, &across](int node)
-			{
-				const Bounds& bounds = m_nodes[node].bounds;
-				const __m128 toMin = _mm_mul_ps(_mm_sub_ps(_mm_loadu_ps(&bounds.min.x), from), across);
-				const __m128 toMax = _mm_mul_ps(_mm_sub_ps(_mm_loadu_ps(&bounds.max.x), from), across);
-
-				const __m128 near = _mm_min_ps(toMin, toMax);
-				const __m128 far = _mm_max_ps(toMin, toMax);
-
-				const float entry = _mm_cvtss_f32(_mm_max_ss(_mm_max_ss(near, _mm_shuffle_ps(near, near, Y_LANE)), _mm_shuffle_ps(near, near, Z_LANE)));
-				const float exit = _mm_cvtss_f32(_mm_min_ss(_mm_min_ss(far, _mm_shuffle_ps(far, far, Y_LANE)), _mm_shuffle_ps(far, far, Z_LANE)));
-
-				return entry <= exit && exit >= 0.0f ? entry : MISSED;
-			};
-#else
-		const auto entering =
-			[this, &origin, &inverse](int node)
-			{
-				const Bounds& bounds = m_nodes[node].bounds;
-				const glm::vec3 toMin = (bounds.min - origin) * inverse;
-				const glm::vec3 toMax = (bounds.max - origin) * inverse;
-
-				const glm::vec3 near = glm::min(toMin, toMax);
-				const glm::vec3 far = glm::max(toMin, toMax);
-
-				const float entry = std::max(std::max(near.x, near.y), near.z);
-				const float exit = std::min(std::min(far.x, far.y), far.z);
-
-				return entry <= exit && exit >= 0.0f ? entry : MISSED;
-			};
-#endif
+			[this, &slabs](int node) { return slabs.Entry(m_nodes[node].bounds); };
 
 		const auto within =
-			[&maxDistance](float entry) { return entry != MISSED && entry <= maxDistance; };
+			[&maxDistance](float entry) { return entry != RaySlabs::MISSED && entry <= maxDistance; };
 
 		if (m_root == NONE || !within(entering(m_root)))
 			return;
