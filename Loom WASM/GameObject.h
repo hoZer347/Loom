@@ -230,6 +230,7 @@ namespace Loom
 		// Counts every component attached to or detached from this object, so
 		// a cache of one of them looks again only when its own object changed.
 		unsigned long long ComponentChanges() const { return m_componentChanges; };
+
 		GameObject* GetParent() const { return parent; };
 
 		// Where it is among its parent's children, or their count when it is

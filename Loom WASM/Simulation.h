@@ -485,11 +485,11 @@ namespace Loom
 		// Kept in a vector, so the solver meets them in the same order every
 		// run; with a set of their keys, so none is found twice.
 		std::vector<Candidate> m_candidates{ };
+		KeySet m_candidateSet{ };
 
 		// How many of them are touching, counted as Keep and the partings
 		// change it, since Keep's pieces run side by side.
 		std::atomic<size_t> m_touching = 0;
-		KeySet m_candidateSet{ };
 
 		// This step's candidates whose leaves parted while they touched.
 		std::vector<Candidate> m_parted{ };

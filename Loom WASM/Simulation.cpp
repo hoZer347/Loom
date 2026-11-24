@@ -680,12 +680,12 @@ namespace Loom
 				if (!first && candidate.key.second != &collider)
 					return false;
 
-				if (candidate.touching)
-					m_touching--;
-
 				// What it held up has to be free to fall.
 				if (candidate.touching)
+				{
+					m_touching--;
 					WakeOwner(*(first ? candidate.key.second : candidate.key.first));
+				};
 
 				return true;
 			});
