@@ -7,6 +7,7 @@
 #include "Shaders.h"
 #include "Utilities/Clock.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -21,9 +22,16 @@ namespace Loom
 		#pragma region Shader Cache
 
 		// Shared and never freed, since ~Shader would pull the program from the other Materials.
-		std::unordered_map<std::string, Shader*>& SharedShaders()
+		// A shared shader and the renderer it was compiled for.
+		struct Compiled final
 		{
-			static std::unordered_map<std::string, Shader*> shaders{ };
+			Shader* shader;
+			uint64_t renderer;
+		};
+
+		std::unordered_map<std::string, Compiled>& SharedShaders()
+		{
+			static std::unordered_map<std::string, Compiled> shaders{ };
 
 			return shaders;
 		};
@@ -36,11 +44,30 @@ namespace Loom
 			return failed;
 		};
 
+		// The running renderer's serial, or 0 with none.
+		uint64_t RendererSerial()
+		{
+			const Renderer* renderer = Renderer::Get();
+
+			return renderer ? renderer->Serial() : 0;
+		};
+
+		// The shader shared at path for the running renderer, or nullptr. One
+		// another renderer compiled holds that renderer's programs, so it is
+		// left as it is, never freed through this one.
+		Shader* Current(const std::string& path)
+		{
+			const auto found = SharedShaders().find(path);
+
+			return found != SharedShaders().end() && found->second.renderer == RendererSerial() ? found->second.shader : nullptr;
+		};
+
 		Shader* Compile(const std::string& path)
 		{
 			try
 			{
-				Shader* shader = SharedShaders()[path] = new Shader(path);
+				Shader* shader = new Shader(path);
+				SharedShaders()[path] = Compiled{ shader, RendererSerial() };
 				FailedShaders().erase(path);
 
 				return shader;
@@ -62,9 +89,9 @@ namespace Loom
 		// A failed path recompiles here too, for the web where files cannot be watched.
 		Shader* Shared(const std::string& path)
 		{
-			const auto found = SharedShaders().find(path);
+			Shader* shader = Current(path);
 
-			return found != SharedShaders().end() ? found->second : Compile(path);
+			return shader ? shader : Compile(path);
 		};
 
 		#pragma endregion
@@ -94,8 +121,9 @@ namespace Loom
 
 	void Material::ReloadChangedShaders()
 	{
-		for (const auto& [path, shader] : SharedShaders())
-			shader->ReloadIfChanged();
+		for (const auto& [path, compiled] : SharedShaders())
+			if (compiled.renderer == RendererSerial())
+				compiled.shader->ReloadIfChanged();
 
 		// A copy, since compiling takes the path out of the map.
 		const auto failed = FailedShaders();
@@ -113,9 +141,10 @@ namespace Loom
 
 	void Material::ReloadShaders(const std::function<bool(const std::string&)>& covers)
 	{
-		for (const auto& [path, shader] : SharedShaders())
-			if (covers(path))
-				shader->Reload();
+		for (const auto& [path, compiled] : SharedShaders())
+			if (compiled.renderer == RendererSerial()
+				&& covers(path))
+				compiled.shader->Reload();
 
 		const auto failed = FailedShaders();
 
@@ -150,9 +179,7 @@ namespace Loom
 
 	Shader* Material::CompiledShader(const std::string& path)
 	{
-		const auto found = SharedShaders().find(path);
-
-		return found != SharedShaders().end() ? found->second : nullptr;
+		return Current(path);
 	};
 
 	#pragma endregion

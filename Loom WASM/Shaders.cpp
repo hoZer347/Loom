@@ -935,9 +935,17 @@ vec3 LoomSceneNormal(ivec2 pixel)
 	{
 		std::scoped_lock lock{ mutex };
 
-		shaders.erase(file_path);
+		const auto found = shaders.find(file_path);
 
-		if (Renderer* renderer = Renderer::Get())
+		if (found != shaders.end()
+			&& found->second.renderer == m_renderer)
+			shaders.erase(found);
+
+		// Another renderer's programs are that renderer's to free.
+		Renderer* renderer = Renderer::Get();
+
+		if (renderer
+			&& renderer->Serial() == m_renderer)
 		{
 			for (const uint32_t program : { id, shadow_id, instanced_id, shadow_instanced_id, skinned_id, shadow_skinned_id })
 				if (program)
@@ -955,7 +963,7 @@ vec3 LoomSceneNormal(ivec2 pixel)
 	{
 		std::scoped_lock lock{ mutex };
 
-		if (shaders.contains(file_path))
+		if (BuiltHere(file_path))
 			return Cached(shaders[file_path]);
 
 		std::istringstream file(ReadSource(file_path));
@@ -1046,8 +1054,19 @@ vec3 LoomSceneNormal(ivec2 pixel)
 		return found != sources.end() ? std::optional(found->second) : std::nullopt;
 	};
 
+	bool Shader::BuiltHere(const std::string& name)
+	{
+		const auto found = shaders.find(name);
+		const Renderer* renderer = Renderer::Get();
+
+		return found != shaders.end()
+			&& renderer
+			&& found->second.renderer == renderer->Serial();
+	};
+
 	uint32_t Shader::Cached(const Programs& programs)
 	{
+		m_renderer = programs.renderer;
 		settings = programs.settings;
 		shadow_id = programs.shadow;
 		instanced_id = programs.instanced;
@@ -1064,7 +1083,7 @@ vec3 LoomSceneNormal(ivec2 pixel)
 	{
 		std::scoped_lock lock{ mutex };
 
-		if (shaders.contains(name))
+		if (BuiltHere(name))
 			return Cached(shaders[name]);
 
 		return Build(name, source, { });
@@ -1369,6 +1388,7 @@ vec3 LoomSceneNormal(ivec2 pixel)
 			const PixelStages pass = IsPixel(name) ? AssemblePixel(text) : AssembleCompute(text);
 
 			Programs programs;
+			programs.renderer = renderer->Serial();
 			programs.id = renderer->CreateProgram(name, pass.vertex, pass.fragment);
 			variables = ParseShaderVariables(text);
 			shaders[name] = programs;
@@ -1379,6 +1399,7 @@ vec3 LoomSceneNormal(ivec2 pixel)
 		const Stages stages = Assemble(text, preVertex);
 
 		Programs programs;
+		programs.renderer = renderer->Serial();
 		programs.settings = stages.settings;
 		programs.vertex = stages.vertex;
 		programs.id = renderer->CreateProgram(name, stages.vertex, stages.fragment);

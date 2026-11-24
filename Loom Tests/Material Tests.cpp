@@ -209,6 +209,28 @@ TEST_SUITE("Material")
 		CHECK(material->shader == nullptr);
 	};
 
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a shared shader is compiled again for each renderer, never handed one another renderer made")
+	{
+		constexpr char PATH[] = "Loom/Unlit.shader";
+
+		Loom::Shader* first = nullptr;
+
+		{
+			const LoomTests::RecordingRenderer renderer;
+			first = Loom::Material::SharedShader(PATH);
+
+			CHECK(Loom::Material::SharedShader(PATH) == first);
+		};
+
+		const LoomTests::RecordingRenderer renderer;
+		Loom::Shader* second = Loom::Material::SharedShader(PATH);
+
+		REQUIRE(second != nullptr);
+		CHECK(second != first);
+		CHECK_FALSE(renderer.programs.empty());
+		CHECK(Loom::Material::SharedShader(PATH) == second);
+	};
+
 #ifndef __EMSCRIPTEN__
 	// Native only: a missing path fails in the ifstream here, but needs a browser on the web.
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a shader that failed to compile is tried again")

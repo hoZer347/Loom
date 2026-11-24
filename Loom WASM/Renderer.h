@@ -6,6 +6,7 @@
 
 #include "glm/glm.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -110,6 +111,10 @@ namespace Loom
 		static Renderer* Get() { return current; };
 
 		virtual ~Renderer() = default;
+
+		// Which renderer this is, never shared with one made before or after, so
+		// what one compiled is not taken for another's.
+		uint64_t Serial() const { return m_serial; };
 
 		virtual Backend GetBackend() const = 0;
 
@@ -309,6 +314,10 @@ namespace Loom
 		static inline Renderer* current = nullptr;
 
 	private:
+		static inline std::atomic<uint64_t> s_made = 0;
+
+		const uint64_t m_serial = ++s_made;
+
 		friend struct Engine;
 	};
 };

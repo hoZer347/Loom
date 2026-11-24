@@ -1,8 +1,12 @@
 #include "doctest.h"
 
+#include "Test Support.h"
+
 #include "Shaders.h"
 
 #include <algorithm>
+#include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -47,6 +51,31 @@ TEST_SUITE("Shader")
 	TEST_CASE("the shader registry starts out without a bogus path in it")
 	{
 		CHECK_FALSE(Loom::Shader::shaders.contains("no such shader.shader"));
+	};
+
+	TEST_CASE("a shader linked by one renderer is linked again by the next, and leaves the next one's programs alone when it goes")
+	{
+		const std::string name = "linked per renderer";
+
+		std::optional<Loom::Shader> first;
+
+		{
+			const LoomTests::RecordingRenderer renderer;
+			std::istringstream source(VERTEX + FRAGMENT);
+			first.emplace(name, source);
+		};
+
+		const LoomTests::RecordingRenderer renderer;
+		std::istringstream source(VERTEX + FRAGMENT);
+		const Loom::Shader second(name, source);
+
+		REQUIRE(renderer.programs.contains(name));
+		CHECK(second.id == renderer.programs.at(name));
+
+		first.reset();
+
+		CHECK(renderer.deleted.empty());
+		CHECK(Loom::Shader::shaders.contains(name));
 	};
 
 	#pragma endregion

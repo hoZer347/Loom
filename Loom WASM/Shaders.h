@@ -181,6 +181,10 @@ namespace Loom
 	private:
 		std::filesystem::file_time_type m_written;
 
+		// The serial of the renderer its programs belong to. Declared before
+		// id, which is what fills it in.
+		uint64_t m_renderer = 0;
+
 	public:
 		uint32_t id;
 
@@ -198,7 +202,13 @@ namespace Loom
 			ShaderSettings settings;
 			std::string vertex;
 			std::string skinnedVertex;
+			// The serial of the renderer that linked them.
+			uint64_t renderer = 0;
 		};
+
+		// Whether name has programs the running renderer linked. The caller
+		// holds the mutex.
+		static bool BuiltHere(const std::string& name);
 
 		uint32_t CompileSource(const std::string& file_path);
 		uint32_t CompileStream(const std::string& name, std::istream& source);
