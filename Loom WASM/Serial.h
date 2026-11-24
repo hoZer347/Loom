@@ -6,6 +6,8 @@
 #include "Asset.h"
 #include "SerializedField.h"
 
+#include "Utilities/Attributes.h"
+
 #include "glm/glm.hpp"
 #include "glm/gtc/type_ptr.hpp"
 
@@ -94,6 +96,13 @@ namespace Loom
 		std::function<void()> m_press;
 	};
 
+	// Whether T is an Attribute: its base is what the scene format writes, and
+	// its modifiers, triggers and listeners are runtime only.
+	template <typename T>
+	inline constexpr bool IsAttributeField = false;
+	template <typename T, typename Mode>
+	inline constexpr bool IsAttributeField<Attribute<T, Mode>> = true;
+
 	// Every type the scene format can write, named by the member's own type.
 	// Anything else is a compile error rather than a field that quietly writes
 	// the wrong bytes. An enum is written as its underlying integer, and the
@@ -120,6 +129,8 @@ namespace Loom
 		else if constexpr (std::is_same_v<T, std::vector<unsigned int>>)	return FieldType::UIntArray;
 		else if constexpr (std::is_same_v<T, UniformValues>)		return FieldType::Uniforms;
 		else if constexpr (std::is_same_v<T, StateReference>)		return FieldType::State;
+		else if constexpr (std::is_same_v<T, Attribute<float>>)	return FieldType::AttributeFloat;
+		else if constexpr (std::is_same_v<T, Attribute<int>>)		return FieldType::AttributeInt;
 		else if constexpr (std::is_pointer_v<T>)					return FieldType::Reference;
 		else static_assert(sizeof(T) == 0, "Serial<T> has no scene-format type for this member");
 	};
@@ -225,7 +236,15 @@ namespace Loom
 		// operators above, each of which counts as LoomObject::VersionOf says.
 		operator const T& () const { return m_value; };
 
-		T& operator*() requires (!std::is_pointer_v<T>) { Changed(); return m_value; };
+		// An Attribute is reached freely: reading its value or adding a modifier is
+		// runtime, and only the base is saved, which the inspector and Read write.
+		T& operator*() requires (!std::is_pointer_v<T>)
+		{
+			if constexpr (!IsAttributeField<T>)
+				Changed();
+
+			return m_value;
+		};
 		const T& operator*() const { return m_value; };
 
 		// A Serial holding a pointer hands the pointer over, so a reference
@@ -236,7 +255,9 @@ namespace Loom
 				return m_value;
 			else
 			{
-				Changed();
+				if constexpr (!IsAttributeField<T>)
+					Changed();
+
 				return &m_value;
 			};
 		};

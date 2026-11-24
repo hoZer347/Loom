@@ -5,6 +5,7 @@
 #include "Scene.h"
 #include "ShaderVariables.h"
 
+#include "Utilities/Attributes.h"
 #include "Utilities/StateReference.h"
 
 #include <algorithm>
@@ -334,6 +335,8 @@ namespace Loom
 		case FieldType::Int64:	return std::to_string(*(long long*)data);
 		case FieldType::UInt64:	return std::to_string(*(unsigned long long*)data);
 		case FieldType::Float:	return Number(*(float*)data);
+		case FieldType::AttributeFloat:	return Number(((Attribute<float>*)data)->Base());
+		case FieldType::AttributeInt:	return std::to_string(((Attribute<int>*)data)->Base());
 		case FieldType::Double:	return Number(*(double*)data);
 		case FieldType::String:
 		case FieldType::MultilineText:
@@ -475,6 +478,29 @@ namespace Loom
 		case FieldType::Int64:	return ReadInteger<long long>(text, data);
 		case FieldType::UInt64:	return ReadInteger<unsigned long long>(text, data);
 		case FieldType::Float:	return ReadReal<float>(text, data);
+
+		case FieldType::AttributeFloat:
+		{
+			float value{ };
+
+			if (!ReadReal<float>(text, &value))
+				return false;
+
+			((Attribute<float>*)data)->SetBase(value);
+			return true;
+		};
+
+		case FieldType::AttributeInt:
+		{
+			int value{ };
+
+			if (!ReadInteger<int>(text, &value))
+				return false;
+
+			((Attribute<int>*)data)->SetBase(value);
+			return true;
+		};
+
 		case FieldType::Double:	return ReadReal<double>(text, data);
 		case FieldType::String:
 		case FieldType::MultilineText:

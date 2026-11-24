@@ -5,6 +5,7 @@
 
 #include "Audio.h"
 #include "ComputeShader.h"
+#include "FogOfWar.h"
 #include "OpenGL.h"
 #include "Renderer.h"
 #include "Scene.h"
@@ -211,6 +212,7 @@ namespace Loom
 		{
 			ReleaseFrame();
 			ComputeShader::ReleaseAll();
+			FogOfWarHost::ReleaseAll();
 			renderer->ShutdownImGui();
 			ImGui::DestroyContext();
 

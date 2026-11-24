@@ -231,6 +231,9 @@
     <ClCompile Include="Shaders Tests.cpp" />
     <ClCompile Include="PreVertex Tests.cpp" />
     <ClCompile Include="Compute Tests.cpp" />
+    <ClCompile Include="FogOfWar Tests.cpp" />
+    <ClCompile Include="VertexPass Tests.cpp" />
+    <ClCompile Include="VertexPass Vulkan Tests.cpp" />
     <ClCompile Include="PixelPass Tests.cpp" />
     <ClCompile Include="Textures Tests.cpp" />
     <ClCompile Include="Collider Tests.cpp" />

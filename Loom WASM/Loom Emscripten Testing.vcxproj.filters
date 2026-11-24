@@ -53,6 +53,12 @@
     <ClCompile Include="ComputeShader.cpp">
       <Filter>Shaders</Filter>
     </ClCompile>
+    <ClCompile Include="FogOfWar.cpp">
+      <Filter>Renderer</Filter>
+    </ClCompile>
+    <ClCompile Include="FogOfWarHost.cpp">
+      <Filter>Renderer</Filter>
+    </ClCompile>
     <ClCompile Include="BuiltInShaders.cpp">
       <Filter>Shaders</Filter>
     </ClCompile>
@@ -335,6 +341,9 @@
     </ClInclude>
     <ClInclude Include="ComputeShader.h">
       <Filter>Shaders</Filter>
+    </ClInclude>
+    <ClInclude Include="FogOfWar.h">
+      <Filter>Renderer</Filter>
     </ClInclude>
     <ClInclude Include="BuiltInShaders.h">
       <Filter>Shaders</Filter>

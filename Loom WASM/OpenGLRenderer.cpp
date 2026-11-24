@@ -13,8 +13,10 @@
 #include "glm/gtc/type_ptr.hpp"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
@@ -186,8 +188,11 @@ namespace Loom
 			if (m_noUV)
 				glDeleteBuffers(1, &m_noUV);
 
-			for (const auto& [buffer, kept] : m_kept)
-				glDeleteBuffers(1, &buffer);
+			for (const auto& [handle, kept] : m_kept)
+				DeleteKeptBuffers(kept);
+
+			if (m_passVao)
+				glDeleteVertexArrays(1, &m_passVao);
 
 			if (m_nearest)
 				glDeleteSamplers(1, &m_nearest);
@@ -633,6 +638,7 @@ namespace Loom
 			glGenBuffers(1, &buffer);
 
 			m_kept[buffer] = { };
+			m_kept[buffer].buffer = buffer;
 
 			return buffer;
 		};
@@ -644,9 +650,10 @@ namespace Loom
 			if (found == m_kept.end())
 				return;
 
-			found->second = { count, layout };
+			found->second.count = count;
+			found->second.layout = layout;
 
-			glBindBuffer(GL_ARRAY_BUFFER, vertices);
+			glBindBuffer(GL_ARRAY_BUFFER, found->second.buffer);
 			glBufferData(GL_ARRAY_BUFFER, count * FloatsPerVertex(layout) * sizeof(float), data, usage);
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 		};
@@ -656,7 +663,7 @@ namespace Loom
 			const auto found = m_kept.find(vertices);
 
 			if (found != m_kept.end())
-				DrawBuffer(program, primitive, vertices, found->second.count, found->second.layout);
+				DrawBuffer(program, primitive, found->second.buffer, found->second.count, found->second.layout);
 		};
 
 		void DrawInstances(uint32_t program, uint32_t primitive, uint32_t vertices, const float* instances, size_t count) override
@@ -664,13 +671,18 @@ namespace Loom
 			const auto found = m_kept.find(vertices);
 
 			if (found != m_kept.end())
-				DrawBuffer(program, primitive, vertices, found->second.count, found->second.layout, instances, count);
+				DrawBuffer(program, primitive, found->second.buffer, found->second.count, found->second.layout, instances, count);
 		};
 
 		void DestroyVertices(uint32_t vertices) override
 		{
-			if (m_kept.erase(vertices))
-				glDeleteBuffers(1, &vertices);
+			const auto found = m_kept.find(vertices);
+
+			if (found == m_kept.end())
+				return;
+
+			DeleteKeptBuffers(found->second);
+			m_kept.erase(found);
 		};
 
 		// From buffer, once or once per instance.
@@ -930,6 +942,7 @@ namespace Loom
 		void DestroyTexture(uint32_t texture) override
 		{
 			Unbind(texture);
+			m_dataSizes.erase(texture);
 
 			const auto found = m_targets.find(texture);
 
@@ -977,6 +990,116 @@ namespace Loom
 				saved.viewport[VIEWPORT_Y],
 				saved.viewport[VIEWPORT_WIDTH],
 				saved.viewport[VIEWPORT_HEIGHT]);
+		};
+
+		#pragma endregion
+
+		#pragma region Vertex Passes
+
+		uint32_t CreateVertexPass(const std::string& name, const std::string& code) override
+		{
+			const GLuint program = glCreateProgram();
+			Pass pass;
+			pass.code = code;
+			pass.compute = ComputeAvailable() && !forceTransformFeedback;
+
+			try
+			{
+				if (pass.compute)
+					LinkCompute(program, code);
+				else LinkFeedback(program, code, pass.linked);
+			}
+			catch (const std::runtime_error& error)
+			{
+				glDeleteProgram(program);
+				throw std::runtime_error("Vertex pass " + name + ": " + error.what());
+			};
+
+			m_passes[program] = pass;
+
+			return program;
+		};
+
+		void DeleteVertexPass(uint32_t pass) override
+		{
+			m_passes.erase(pass);
+			DeleteProgram(pass);
+		};
+
+		void RunVertexPass(uint32_t pass, uint32_t vertices, uint32_t layer) override
+		{
+			const auto state = m_passes.find(pass);
+			const auto kept = m_kept.find(vertices);
+
+			if (state == m_passes.end() || kept == m_kept.end() || kept->second.count == 0)
+				return;
+
+			PassLayout layout;
+			layout.stride = (GLuint)FloatsPerVertex(kept->second.layout);
+			layout.offset = (GLuint)FloatsPerVertex(kept->second.layout.format);
+
+			bool found = false;
+
+			for (const UVLayout& candidate : kept->second.layout.layers)
+			{
+				if (candidate.id == layer)
+				{
+					layout.words = std::min(candidate.words, WordsPerUVLocation);
+					found = true;
+					break;
+				};
+
+				layout.offset += candidate.words;
+			};
+
+			if (!found || layout.words == 0)
+				return;
+
+#ifndef __EMSCRIPTEN__
+			if (state->second.compute)
+			{
+				RunCompute(pass, kept->second, layout);
+				return;
+			};
+#endif
+
+			RunFeedback(pass, state->second, kept->second, layout);
+		};
+
+		uint32_t CreateDataTexture() override
+		{
+			const GLuint bound = BoundTexture();
+
+			GLuint texture = 0;
+			glGenTextures(1, &texture);
+			glBindTexture(GL_TEXTURE_2D, texture);
+			SetDepthSampling();
+			glBindTexture(GL_TEXTURE_2D, bound);
+
+			m_dataSizes[texture] = glm::ivec2(0);
+
+			return texture;
+		};
+
+		void SetDataTexture(uint32_t texture, int width, int height, const float* texels) override
+		{
+			const auto found = m_dataSizes.find(texture);
+
+			if (found == m_dataSizes.end())
+				return;
+
+			const GLuint bound = BoundTexture();
+			glBindTexture(GL_TEXTURE_2D, texture);
+
+			if (found->second == glm::ivec2(width, height))
+				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_FLOAT, texels);
+			else
+			{
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, width, height, 0, GL_RGBA, GL_FLOAT, texels);
+				found->second = glm::ivec2(width, height);
+			};
+
+			glBindTexture(GL_TEXTURE_2D, bound);
 		};
 
 		#pragma endregion
@@ -1163,11 +1286,15 @@ namespace Loom
 		// What DrawInstances hands its instances over in.
 		GLuint m_instances = 0;
 
-		// CreateVertices' handles by GL name: vertex count and layout.
+		// CreateVertices' handles by the GL name the first buffer had: vertex
+		// count, layout, the buffer holding them now, and the spare a transform
+		// feedback pass writes into, which the two trade places after.
 		struct Kept
 		{
 			size_t count = 0;
 			VertexLayout layout;
+			GLuint buffer = 0;
+			GLuint spare = 0;
 		};
 
 		std::unordered_map<GLuint, Kept> m_kept;
@@ -1208,6 +1335,568 @@ namespace Loom
 		};
 
 		std::unordered_map<uint32_t, Program> m_programs;
+
+		#pragma endregion
+
+		#pragma region Vertex Pass Internals
+
+		static constexpr GLuint DEFAULT_STRIDE = 8;
+		static constexpr GLuint DEFAULT_OFFSET = 3;
+		static constexpr GLuint DEFAULT_WORDS = 2;
+
+		static constexpr GLuint GROUP_SIZE = 64;
+		static constexpr GLuint WORDS_PER_PIECE = 4;
+		static constexpr GLuint MAX_PIECES = 16;
+		static constexpr GLint MAX_INTERLEAVED_WORDS = 64;
+
+		// What a pass is built around: the words a kept vertex holds, where its
+		// layer starts and how many of the layer's words the pass sees.
+		struct PassLayout
+		{
+			GLuint stride = DEFAULT_STRIDE;
+			GLuint offset = DEFAULT_OFFSET;
+			GLuint words = DEFAULT_WORDS;
+
+			bool operator==(const PassLayout&) const = default;
+		};
+
+		struct Pass
+		{
+			bool compute = false;
+			std::string code;
+
+			// A transform feedback program is linked for one layout at a time.
+			PassLayout linked;
+			bool usable = true;
+		};
+
+		void DeleteKeptBuffers(const Kept& kept)
+		{
+			if (kept.buffer)	glDeleteBuffers(1, &kept.buffer);
+			if (kept.spare)		glDeleteBuffers(1, &kept.spare);
+		};
+
+		static bool ComputeAvailable()
+		{
+#ifdef __EMSCRIPTEN__
+			return false;
+#else
+			return GLEW_VERSION_4_3 || (GLEW_ARB_compute_shader && GLEW_ARB_shader_storage_buffer_object);
+#endif
+		};
+
+		static std::string FeedbackHeader()
+		{
+#ifdef __EMSCRIPTEN__
+			return "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
+#else
+			return "#version 460 core\n";
+#endif
+		};
+
+		// The words of a vertex's attribute piece: four, but the last may hold fewer.
+		static GLuint PieceWords(GLuint stride, GLuint piece)
+		{
+			return std::min(WORDS_PER_PIECE, stride - piece * WORDS_PER_PIECE);
+		};
+
+		static GLuint PiecesOf(GLuint stride)
+		{
+			return (stride + WORDS_PER_PIECE - 1) / WORDS_PER_PIECE;
+		};
+
+		static const char* PieceType(GLuint words)
+		{
+			switch (words)
+			{
+			case 1:		return "uint";
+			case 2:		return "uvec2";
+			case 3:		return "uvec3";
+			default:	return "uvec4";
+			};
+		};
+
+		// Reads every word of the vertex as integers, and writes them all out
+		// again with the layer's replaced by what VertexPass returns.
+		static std::string FeedbackVertex(const std::string& code, const PassLayout& layout)
+		{
+			constexpr char COMPONENTS[] = "xyzw";
+
+			const GLuint pieces = PiecesOf(layout.stride);
+			std::string source = FeedbackHeader();
+
+			for (GLuint piece = 0; piece < pieces; piece++)
+			{
+				const std::string type = PieceType(PieceWords(layout.stride, piece));
+				const std::string index = std::to_string(piece);
+
+				source += "layout(location = " + index + ") in " + type + " loom_i" + index + ";\n";
+				source += "flat out " + type + " loom_o" + index + ";\n";
+			};
+
+			source += "#line 1\n" + code + "\n";
+			source += "void main()\n{\n";
+			source += "	uint loom_w[" + std::to_string(layout.stride) + "];\n";
+
+			for (GLuint word = 0; word < layout.stride; word++)
+			{
+				const GLuint piece = word / WORDS_PER_PIECE;
+
+				source += "	loom_w[" + std::to_string(word) + "] = loom_i" + std::to_string(piece);
+
+				if (PieceWords(layout.stride, piece) > 1)
+					source += std::string(".") + COMPONENTS[word % WORDS_PER_PIECE];
+
+				source += ";\n";
+			};
+
+			source += "	vec3 loom_p = vec3(uintBitsToFloat(loom_w[0]), uintBitsToFloat(loom_w[1]), uintBitsToFloat(loom_w[2]));\n";
+			source += "	uvec4 loom_l = uvec4(0u);\n";
+
+			for (GLuint word = 0; word < layout.words; word++)
+				source += "	loom_l[" + std::to_string(word) + "] = loom_w[" + std::to_string(layout.offset + word) + "];\n";
+
+			source += "	loom_l = VertexPass(loom_p, loom_l);\n";
+
+			for (GLuint word = 0; word < layout.words; word++)
+				source += "	loom_w[" + std::to_string(layout.offset + word) + "] = loom_l[" + std::to_string(word) + "];\n";
+
+			for (GLuint piece = 0; piece < pieces; piece++)
+			{
+				const GLuint words = PieceWords(layout.stride, piece);
+
+				source += "	loom_o" + std::to_string(piece) + " = " + PieceType(words) + "(";
+
+				for (GLuint word = 0; word < words; word++)
+					source += std::string(word ? ", " : "") + "loom_w[" + std::to_string(piece * WORDS_PER_PIECE + word) + "]";
+
+				source += ");\n";
+			};
+
+			source += "	gl_Position = vec4(0.0);\n}\n";
+
+			return source;
+		};
+
+		static void CheckLink(GLuint program)
+		{
+			GLint success = 0;
+			glGetProgramiv(program, GL_LINK_STATUS, &success);
+
+			if (success)
+				return;
+
+			char log[LOG_SIZE];
+			glGetProgramInfoLog(program, LOG_SIZE, nullptr, log);
+
+			throw std::runtime_error(std::string("Shader link error:\n") + log);
+		};
+
+		// Builds the pass for a layout, replacing whatever the program held.
+		static void LinkFeedback(GLuint program, const std::string& code, const PassLayout& layout)
+		{
+			const GLuint vertex = CompileStage(GL_VERTEX_SHADER, "VERTEX", FeedbackVertex(code, layout));
+			GLuint fragment = 0;
+
+			try
+			{
+				fragment = CompileStage(
+					GL_FRAGMENT_SHADER,
+					"FRAGMENT",
+					FeedbackHeader() + "out vec4 loom_color;\nvoid main() { loom_color = vec4(0.0); }\n");
+			}
+			catch (...)
+			{
+				glDeleteShader(vertex);
+				throw;
+			};
+
+			std::vector<std::string> names;
+			std::vector<const char*> varyings;
+
+			for (GLuint piece = 0; piece < PiecesOf(layout.stride); piece++)
+				names.push_back("loom_o" + std::to_string(piece));
+
+			for (const std::string& name : names)
+				varyings.push_back(name.c_str());
+
+			glAttachShader(program, vertex);
+			glAttachShader(program, fragment);
+			glTransformFeedbackVaryings(program, (GLsizei)varyings.size(), varyings.data(), GL_INTERLEAVED_ATTRIBS);
+			glLinkProgram(program);
+
+			glDetachShader(program, vertex);
+			glDetachShader(program, fragment);
+			glDeleteShader(vertex);
+			glDeleteShader(fragment);
+
+			CheckLink(program);
+		};
+
+		// The values a relinked program had, which linking forgets.
+		struct SavedUniform
+		{
+			std::string name;
+			GLenum type = 0;
+			std::array<GLuint, MAX_UNIFORM_COMPONENTS> words{ };
+		};
+
+		static std::optional<UniformType> UniformTypeOfGL(GLenum type)
+		{
+			switch (type)
+			{
+			case GL_FLOAT:				return UniformType::Float;
+			case GL_FLOAT_VEC2:			return UniformType::Vec2;
+			case GL_FLOAT_VEC3:			return UniformType::Vec3;
+			case GL_FLOAT_VEC4:			return UniformType::Vec4;
+			case GL_INT:				return UniformType::Int;
+			case GL_INT_VEC2:			return UniformType::IVec2;
+			case GL_INT_VEC3:			return UniformType::IVec3;
+			case GL_INT_VEC4:			return UniformType::IVec4;
+			case GL_UNSIGNED_INT:		return UniformType::UInt;
+			case GL_UNSIGNED_INT_VEC2:	return UniformType::UVec2;
+			case GL_UNSIGNED_INT_VEC3:	return UniformType::UVec3;
+			case GL_UNSIGNED_INT_VEC4:	return UniformType::UVec4;
+			case GL_BOOL:				return UniformType::Bool;
+			case GL_BOOL_VEC2:			return UniformType::BVec2;
+			case GL_BOOL_VEC3:			return UniformType::BVec3;
+			case GL_BOOL_VEC4:			return UniformType::BVec4;
+			case GL_FLOAT_MAT2:			return UniformType::Mat2;
+			case GL_FLOAT_MAT2x3:		return UniformType::Mat2x3;
+			case GL_FLOAT_MAT2x4:		return UniformType::Mat2x4;
+			case GL_FLOAT_MAT3x2:		return UniformType::Mat3x2;
+			case GL_FLOAT_MAT3:			return UniformType::Mat3;
+			case GL_FLOAT_MAT3x4:		return UniformType::Mat3x4;
+			case GL_FLOAT_MAT4x2:		return UniformType::Mat4x2;
+			case GL_FLOAT_MAT4x3:		return UniformType::Mat4x3;
+			case GL_FLOAT_MAT4:			return UniformType::Mat4;
+			case GL_SAMPLER_2D:			return UniformType::Sampler2D;
+			default:					return std::nullopt;
+			};
+		};
+
+		static std::vector<SavedUniform> SaveUniforms(GLuint program)
+		{
+			GLint count = 0;
+			GLint longest = 0;
+			glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+			glGetProgramiv(program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &longest);
+
+			std::vector<SavedUniform> saved;
+			std::vector<GLchar> buffer((size_t)longest);
+
+			for (GLint i = 0; i < count; i++)
+			{
+				GLsizei length = 0;
+				GLint size = 0;
+				GLenum type = 0;
+				glGetActiveUniform(program, (GLuint)i, longest, &length, &size, &type, buffer.data());
+
+				const std::optional<UniformType> known = UniformTypeOfGL(type);
+
+				if (!known)
+					continue;
+
+				std::string name(buffer.data(), (size_t)length);
+
+				if (name.ends_with("[0]"))
+					name.resize(name.size() - 3);
+
+				for (GLint element = 0; element < size; element++)
+				{
+					SavedUniform uniform;
+					uniform.name = size > 1 ? name + "[" + std::to_string(element) + "]" : name;
+					uniform.type = type;
+
+					const GLint location = glGetUniformLocation(program, uniform.name.c_str());
+
+					if (location < 0)
+						continue;
+
+					const UniformKind kind = InfoOf(*known).kind;
+
+					if (kind == UniformKind::Float)
+						glGetUniformfv(program, location, (GLfloat*)uniform.words.data());
+					else if (kind == UniformKind::UInt)
+						glGetUniformuiv(program, location, uniform.words.data());
+					else glGetUniformiv(program, location, (GLint*)uniform.words.data());
+
+					saved.push_back(uniform);
+				};
+			};
+
+			return saved;
+		};
+
+		void RestoreUniforms(GLuint program, const std::vector<SavedUniform>& saved)
+		{
+			for (const SavedUniform& uniform : saved)
+			{
+				const UniformType type = *UniformTypeOfGL(uniform.type);
+
+				if (type == UniformType::Sampler2D)
+				{
+					glUseProgram(program);
+					glUniform1i(glGetUniformLocation(program, uniform.name.c_str()), (GLint)uniform.words[0]);
+				}
+				else SetUniform(program, uniform.name.c_str(), type, uniform.words.data());
+			};
+		};
+
+		// What each texture unit a program samples held, put back after a pass reads them.
+		struct UnitState
+		{
+			GLint texture = 0;
+			GLint sampler = 0;
+		};
+
+		std::vector<UnitState> SaveUnits(GLuint program)
+		{
+			std::vector<UnitState> units;
+			const auto found = m_programs.find(program);
+
+			if (found == m_programs.end())
+				return units;
+
+			GLint active = 0;
+			glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+
+			for (GLuint unit = 0; unit < found->second.textures.size(); unit++)
+			{
+				UnitState state;
+				glActiveTexture(GL_TEXTURE0 + unit);
+				glGetIntegerv(GL_TEXTURE_BINDING_2D, &state.texture);
+				glGetIntegerv(GL_SAMPLER_BINDING, &state.sampler);
+				units.push_back(state);
+			};
+
+			glActiveTexture((GLenum)active);
+
+			return units;
+		};
+
+		static void RestoreUnits(const std::vector<UnitState>& units)
+		{
+			GLint active = 0;
+			glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+
+			for (GLuint unit = 0; unit < units.size(); unit++)
+			{
+				glActiveTexture(GL_TEXTURE0 + unit);
+				glBindTexture(GL_TEXTURE_2D, (GLuint)units[unit].texture);
+				glBindSampler(unit, (GLuint)units[unit].sampler);
+			};
+
+			glActiveTexture((GLenum)active);
+		};
+
+#ifndef __EMSCRIPTEN__
+		static void LinkCompute(GLuint program, const std::string& code)
+		{
+			const std::string source =
+				"#version 460 core\n"
+				"layout(local_size_x = 64) in;\n"
+				"layout(std430, binding = 0) buffer LoomVertices { uint loom_data[]; };\n"
+				"uniform uint loom_count;\n"
+				"uniform uint loom_stride;\n"
+				"uniform uint loom_position;\n"
+				"uniform uint loom_layerOffset;\n"
+				"uniform uint loom_layerWords;\n"
+				"#line 1\n" + code + "\n"
+				"void main()\n"
+				"{\n"
+				"	uint loom_i = (gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x) * 64u + gl_LocalInvocationID.x;\n"
+				"	if (loom_i >= loom_count)\n"
+				"		return;\n"
+				"	uint loom_base = loom_i * loom_stride;\n"
+				"	vec3 loom_p = vec3(\n"
+				"		uintBitsToFloat(loom_data[loom_base + loom_position]),\n"
+				"		uintBitsToFloat(loom_data[loom_base + loom_position + 1u]),\n"
+				"		uintBitsToFloat(loom_data[loom_base + loom_position + 2u]));\n"
+				"	uvec4 loom_l = uvec4(0u);\n"
+				"	for (uint loom_k = 0u; loom_k < loom_layerWords; loom_k++)\n"
+				"		loom_l[loom_k] = loom_data[loom_base + loom_layerOffset + loom_k];\n"
+				"	loom_l = VertexPass(loom_p, loom_l);\n"
+				"	for (uint loom_k = 0u; loom_k < loom_layerWords; loom_k++)\n"
+				"		loom_data[loom_base + loom_layerOffset + loom_k] = loom_l[loom_k];\n"
+				"}\n";
+
+			const GLuint shader = CompileStage(GL_COMPUTE_SHADER, "COMPUTE", source);
+
+			glAttachShader(program, shader);
+			glLinkProgram(program);
+			glDetachShader(program, shader);
+			glDeleteShader(shader);
+
+			CheckLink(program);
+		};
+
+		void RunCompute(GLuint pass, const Kept& kept, const PassLayout& layout)
+		{
+			GLint program = 0;
+			GLint storage = 0;
+			glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+			glGetIntegeri_v(GL_SHADER_STORAGE_BUFFER_BINDING, 0, &storage);
+			const std::vector<UnitState> units = SaveUnits(pass);
+
+			glUseProgram(pass);
+			glUniform1ui(Location(pass, "loom_count"), (GLuint)kept.count);
+			glUniform1ui(Location(pass, "loom_stride"), layout.stride);
+			glUniform1ui(Location(pass, "loom_position"), 0);
+			glUniform1ui(Location(pass, "loom_layerOffset"), layout.offset);
+			glUniform1ui(Location(pass, "loom_layerWords"), layout.words);
+			BindTextures(pass);
+
+			glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, kept.buffer);
+
+			GLint maxGroups = 0;
+			glGetIntegeri_v(GL_MAX_COMPUTE_WORK_GROUP_COUNT, 0, &maxGroups);
+
+			const GLuint groups = ((GLuint)kept.count + GROUP_SIZE - 1) / GROUP_SIZE;
+			const GLuint across = std::min(groups, (GLuint)maxGroups);
+			const GLuint down = (groups + across - 1) / across;
+
+			glDispatchCompute(across, down, 1);
+			glMemoryBarrier(GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
+
+			glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, (GLuint)storage);
+			RestoreUnits(units);
+			glUseProgram((GLuint)program);
+		};
+#else
+		static void LinkCompute(GLuint, const std::string&)
+		{
+			throw std::runtime_error("There are no compute shaders on the web");
+		};
+#endif
+
+		// Whether the words of a vertex this size fit what the GPU can capture.
+		bool FeedbackFits(GLuint stride)
+		{
+			GLint components = 0;
+			GLint attributes = 0;
+			glGetIntegerv(GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS, &components);
+			glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attributes);
+
+			const GLuint limit = (GLuint)std::min(
+				std::min(components, MAX_INTERLEAVED_WORDS),
+				std::min(attributes, (GLint)MAX_PIECES) * (GLint)WORDS_PER_PIECE);
+
+			if (stride <= limit)
+				return true;
+
+			if (!m_feedbackWarned)
+				std::cerr << "OpenGL: a vertex pass cannot run over vertices of " << stride << " words, since transform feedback captures "
+					<< limit << " at most" << std::endl;
+
+			m_feedbackWarned = true;
+
+			return false;
+		};
+
+		void RunFeedback(GLuint pass, Pass& state, Kept& kept, const PassLayout& layout)
+		{
+			if (!FeedbackFits(layout.stride))
+				return;
+
+			GLint program = 0;
+			glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+
+			if (!(state.linked == layout))
+			{
+				const std::vector<SavedUniform> saved = SaveUniforms(pass);
+
+				try
+				{
+					LinkFeedback(pass, state.code, layout);
+					state.usable = true;
+				}
+				catch (const std::runtime_error& error)
+				{
+					state.usable = false;
+					std::cerr << "OpenGL: a vertex pass could not be built for vertices of " << layout.stride << " words: " << error.what() << std::endl;
+				};
+
+				state.linked = layout;
+				m_programs[pass].locations.clear();
+
+				if (state.usable)
+					RestoreUniforms(pass, saved);
+
+				glUseProgram((GLuint)program);
+			};
+
+			if (!state.usable)
+				return;
+
+			GLint array = 0;
+			GLint vao = 0;
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &array);
+			glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &vao);
+			const GLboolean discarding = glIsEnabled(GL_RASTERIZER_DISCARD);
+			const std::vector<UnitState> units = SaveUnits(pass);
+
+			const GLsizeiptr bytes = (GLsizeiptr)(kept.count * layout.stride * sizeof(GLuint));
+
+			if (!kept.spare)
+				glGenBuffers(1, &kept.spare);
+
+			glBindBuffer(GL_COPY_WRITE_BUFFER, kept.spare);
+			glBufferData(GL_COPY_WRITE_BUFFER, bytes, nullptr, GL_DYNAMIC_COPY);
+			glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
+
+			// Its own attribute state, so no array the draws left enabled is read or changed.
+			if (!m_passVao)
+				glGenVertexArrays(1, &m_passVao);
+
+			glBindVertexArray(m_passVao);
+			glBindBuffer(GL_ARRAY_BUFFER, kept.buffer);
+
+			const GLuint pieces = PiecesOf(layout.stride);
+
+			for (GLuint piece = 0; piece < MAX_PIECES; piece++)
+			{
+				if (piece >= pieces)
+				{
+					glDisableVertexAttribArray(piece);
+					continue;
+				};
+
+				glVertexAttribIPointer(
+					piece,
+					(GLint)PieceWords(layout.stride, piece),
+					GL_UNSIGNED_INT,
+					(GLsizei)(layout.stride * sizeof(GLuint)),
+					(void*)(uintptr_t)(piece * WORDS_PER_PIECE * sizeof(GLuint)));
+				glVertexAttribDivisor(piece, 0);
+				glEnableVertexAttribArray(piece);
+			};
+
+			glUseProgram(pass);
+			BindTextures(pass);
+
+			glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, kept.spare);
+			glEnable(GL_RASTERIZER_DISCARD);
+			glBeginTransformFeedback(GL_POINTS);
+			glDrawArrays(GL_POINTS, 0, (GLsizei)kept.count);
+			glEndTransformFeedback();
+			glBindBufferBase(GL_TRANSFORM_FEEDBACK_BUFFER, 0, 0);
+
+			if (!discarding)
+				glDisable(GL_RASTERIZER_DISCARD);
+
+			std::swap(kept.buffer, kept.spare);
+
+			glBindVertexArray((GLuint)vao);
+			glBindBuffer(GL_ARRAY_BUFFER, (GLuint)array);
+			RestoreUnits(units);
+			glUseProgram((GLuint)program);
+		};
+
+		std::unordered_map<GLuint, Pass> m_passes;
+		std::unordered_map<GLuint, glm::ivec2> m_dataSizes;
+		GLuint m_passVao = 0;
+		bool m_feedbackWarned = false;
 
 		#pragma endregion
 	};

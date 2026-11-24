@@ -45,6 +45,9 @@ namespace Loom
 		// Both stages are parsed even when the first fails, so the log has
 		// everything wrong with either.
 		Program Compile(const std::string& vertex, const std::string& fragment);
+
+		// One compute stage, in place 0 of the result.
+		Program CompileCompute(const std::string& source);
 	};
 };
 

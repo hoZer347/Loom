@@ -12,6 +12,7 @@
 #include "ComponentRegistry.h"
 #include "EditorGui.h"
 #include "Engine.h"
+#include "FogOfWar.h"
 #include "GameObject.h"
 #include "Guid.h"
 #include "Input.h"

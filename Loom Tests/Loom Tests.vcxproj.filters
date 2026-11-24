@@ -197,6 +197,15 @@
     <ClCompile Include="Compute Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="FogOfWar Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="VertexPass Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="VertexPass Vulkan Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="PixelPass Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

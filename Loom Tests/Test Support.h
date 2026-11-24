@@ -320,6 +320,43 @@ namespace LoomTests
 		};
 		void DestroyTexture(uint32_t texture) override { destroyedTextures.push_back(texture); };
 
+		// Vertex passes are recorded as made, run and deleted, and compile
+		// anything but code that says BROKEN. Nothing runs, so the vertices stay as set.
+		uint32_t CreateVertexPass(const std::string& name, const std::string& code) override
+		{
+			if (code.find(BROKEN) != std::string::npos)
+				throw std::runtime_error("Vertex pass compile error in " + name);
+
+			vertexPassNames[++m_handles] = name;
+			vertexPassCodes[m_handles] = code;
+			return m_handles;
+		};
+
+		void DeleteVertexPass(uint32_t pass) override { deletedPasses.push_back(pass); };
+
+		void RunVertexPass(uint32_t pass, uint32_t vertices, uint32_t layer) override
+		{
+			const auto found = kept.find(vertices);
+			const size_t count = found == kept.end() ? 0 : found->second.vertices.size() / Loom::FloatsPerVertex(found->second.layout);
+
+			passRuns.push_back({ pass, vertices, layer, count });
+		};
+
+		uint32_t CreateDataTexture() override
+		{
+			dataTextures[++m_handles] = { };
+			return m_handles;
+		};
+
+		void SetDataTexture(uint32_t texture, int width, int height, const float* texels) override
+		{
+			DataTexture& data = dataTextures[texture];
+			data.width = width;
+			data.height = height;
+			data.texels.assign(texels, texels + (size_t)width * height * TEXEL_FLOATS);
+			data.sets++;
+		};
+
 		void PushTarget(uint32_t target) override { m_targets.push_back(target); };
 		void PopTarget() override { m_targets.pop_back(); };
 		void Clear(const float* color, bool depth) override { clears.push_back({ color != nullptr, depth }); };
@@ -334,6 +371,32 @@ namespace LoomTests
 		};
 		int MaxTextureSize() const override { return MAX_TEXTURE_SIZE; };
 		void* ImGuiTexture(uint32_t) override { return nullptr; };
+
+		static constexpr size_t TEXEL_FLOATS = 4;
+
+		// A vertex pass run: the pass, the kept vertices, the layer id and how many vertices there were.
+		struct PassRun
+		{
+			uint32_t pass = 0;
+			uint32_t vertices = 0;
+			uint32_t layer = 0;
+			size_t count = 0;
+		};
+
+		// A data texture as last set, and how often it was.
+		struct DataTexture
+		{
+			int width = 0;
+			int height = 0;
+			std::vector<float> texels;
+			size_t sets = 0;
+		};
+
+		std::map<uint32_t, std::string> vertexPassNames;
+		std::map<uint32_t, std::string> vertexPassCodes;
+		std::vector<uint32_t> deletedPasses;
+		std::vector<PassRun> passRuns;
+		std::map<uint32_t, DataTexture> dataTextures;
 
 		std::map<std::string, float> floats;
 		std::map<std::string, glm::mat4> matrices;

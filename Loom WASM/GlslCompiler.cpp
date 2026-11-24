@@ -6,6 +6,8 @@
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/SPIRV/GlslangToSpv.h>
 
+#include <memory>
+
 
 namespace Loom::Glsl
 {
@@ -34,66 +36,81 @@ namespace Loom::Glsl
 		};
 	};
 
+	namespace
+	{
+		struct StageSource
+		{
+			EShLanguage stage;
+			std::string text;
+		};
+
+		// One stage's SPIR-V goes where its place in the list says.
+		Program Build(const std::vector<StageSource>& stages)
+		{
+			static const Process process;
+
+			const EShMessages messages = (EShMessages)(EShMsgSpvRules | EShMsgVulkanRules);
+
+			std::vector<std::unique_ptr<glslang::TShader>> shaders;
+
+			glslang::TProgram linked;
+			Program program;
+			bool parsed = true;
+
+			for (const StageSource& stage : stages)
+			{
+				shaders.push_back(std::make_unique<glslang::TShader>(stage.stage));
+				glslang::TShader& shader = *shaders.back();
+				const char* text = stage.text.c_str();
+
+				shader.setStrings(&text, 1);
+				shader.setEnvInput(glslang::EShSourceGlsl, stage.stage, glslang::EShClientVulkan, VULKAN_INPUT_VERSION);
+				shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
+				shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
+				shader.setEnvInputVulkanRulesRelaxed();
+				shader.setAutoMapBindings(true);
+				shader.setAutoMapLocations(true);
+				shader.setGlobalUniformSet(0);
+				shader.setGlobalUniformBinding(DEFAULT_BLOCK_BINDING);
+
+				const bool stageParsed = shader.parse(GetDefaultResources(), GLSL_VERSION, false, messages);
+
+				program.log += shader.getInfoLog();
+				parsed = parsed && stageParsed;
+
+				linked.addShader(&shader);
+			};
+
+			if (!parsed)
+				return program;
+
+			if (!linked.link(messages) || !linked.mapIO())
+			{
+				program.log += linked.getInfoLog();
+				return program;
+			};
+
+			for (size_t i = 0; i < stages.size(); i++)
+				glslang::GlslangToSpv(*linked.getIntermediate(stages[i].stage), program.spirv[i]);
+
+			program.compiled = true;
+
+			return program;
+		};
+	};
+
 	Program Compile(const std::string& vertex, const std::string& fragment)
 	{
-		static const Process process;
-
-		const EShMessages messages = (EShMessages)(EShMsgSpvRules | EShMsgVulkanRules);
-
-		const std::string sources[STAGES] =
+		return Build(
 		{
-			VERSION_LINE + vertex,
-			VERSION_LINE + std::string(FRAGMENT_PRELUDE) + fragment,
-		};
+			{ EShLangVertex, VERSION_LINE + vertex },
+			{ EShLangFragment, VERSION_LINE + std::string(FRAGMENT_PRELUDE) + fragment },
+		});
+	};
 
-		const EShLanguage stages[STAGES] = { EShLangVertex, EShLangFragment };
-
-		glslang::TShader vertexShader(EShLangVertex);
-		glslang::TShader fragmentShader(EShLangFragment);
-		glslang::TShader* shaders[STAGES] = { &vertexShader, &fragmentShader };
-
-		glslang::TProgram linked;
-		Program program;
-		bool parsed = true;
-
-		for (size_t i = 0; i < STAGES; i++)
-		{
-			glslang::TShader& shader = *shaders[i];
-			const char* text = sources[i].c_str();
-
-			shader.setStrings(&text, 1);
-			shader.setEnvInput(glslang::EShSourceGlsl, stages[i], glslang::EShClientVulkan, VULKAN_INPUT_VERSION);
-			shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
-			shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
-			shader.setEnvInputVulkanRulesRelaxed();
-			shader.setAutoMapBindings(true);
-			shader.setAutoMapLocations(true);
-			shader.setGlobalUniformSet(0);
-			shader.setGlobalUniformBinding(DEFAULT_BLOCK_BINDING);
-
-			const bool stageParsed = shader.parse(GetDefaultResources(), GLSL_VERSION, false, messages);
-
-			program.log += shader.getInfoLog();
-			parsed = parsed && stageParsed;
-
-			linked.addShader(&shader);
-		};
-
-		if (!parsed)
-			return program;
-
-		if (!linked.link(messages) || !linked.mapIO())
-		{
-			program.log += linked.getInfoLog();
-			return program;
-		};
-
-		for (size_t i = 0; i < STAGES; i++)
-			glslang::GlslangToSpv(*linked.getIntermediate(stages[i]), program.spirv[i]);
-
-		program.compiled = true;
-
-		return program;
+	Program CompileCompute(const std::string& source)
+	{
+		return Build({ { EShLangCompute, VERSION_LINE + source } });
 	};
 };
 

@@ -181,6 +181,24 @@ namespace Loom
 			onModify(std::move(onModify))
 		{ };
 
+		/// A copy carries the base and nothing around it: listeners belong to whoever
+		/// subscribed, and modifiers and triggers to whatever added them, none of which
+		/// can be cloned from here. The copy starts with none of them.
+		Attribute(const Attribute& other) : m_base(other.m_base) { };
+
+		Attribute(Attribute&&) = default;
+
+		/// Takes the other's base, as a write of it would: this attribute's own listeners
+		/// and triggers hear about it, and its own modifiers stay. A temporary is taken
+		/// the same way, so assigning a plain value never strips what is on the attribute.
+		Attribute& operator=(const Attribute& other)
+		{
+			if (this != &other)
+				SetBase(other.m_base);
+
+			return *this;
+		};
+
 		#pragma endregion
 
 		#pragma region Value

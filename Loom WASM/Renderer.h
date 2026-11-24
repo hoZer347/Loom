@@ -282,6 +282,43 @@ namespace Loom
 
 		#pragma endregion
 
+		#pragma region Vertex Passes
+
+		// A program the GPU runs once for each of a set of kept vertices,
+		// rewriting one of their UV layers where they lie, with nothing read
+		// back. code is GLSL with no #version line defining
+		//   uvec4 VertexPass(vec3 position, uvec4 words)
+		// handed a vertex's position and its layer's words, zeros past the
+		// layer's own, and returning its new words, of which those past the
+		// layer's are dropped. It may declare loose uniforms and sampler2Ds,
+		// set through SetUniform and SetTexture with the pass in place of a
+		// program. A compute shader on desktop GL and Vulkan, and transform
+		// feedback under WebGL 2, which has none. Throws std::runtime_error
+		// with the compiler's log when the code does not compile.
+		virtual uint32_t CreateVertexPass(const std::string& name, const std::string& code) = 0;
+
+		// Test hook: while set, the OpenGL renderer builds the passes it is
+		// asked for as transform feedback ones even where compute is there, so
+		// desktop runs the path the web does.
+		static inline bool forceTransformFeedback = false;
+
+		virtual void DeleteVertexPass(uint32_t pass) = 0;
+
+		// Runs a pass over every vertex last handed to SetVertices, rewriting
+		// the layer with that id, before anything drawn after it reads them.
+		// Vertices without the layer are left alone. Called between BeginFrame
+		// and the draws that read the layer, with a target pushed or not.
+		virtual void RunVertexPass(uint32_t pass, uint32_t vertices, uint32_t layer) = 0;
+
+		// A texture of four 32 bit floats a texel, sampled nearest, that the
+		// CPU fills, for data a pass or shader reads with texelFetch. Setting
+		// it again replaces its size and contents. texels is width * height
+		// RGBA quads, bottom row first.
+		virtual uint32_t CreateDataTexture() = 0;
+		virtual void SetDataTexture(uint32_t texture, int width, int height, const float* texels) = 0;
+
+		#pragma endregion
+
 		#pragma region Render State
 
 		// color is RGBA, or null to leave the colour alone.

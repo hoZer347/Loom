@@ -248,6 +248,12 @@ namespace Loom
 		bool IsDisabled() const { return m_disabled; };
 		void SetDisabled(bool disabled) { m_disabled = disabled; };
 
+		// A hidden object and everything under it is left out of rendering and
+		// of casting shadows, while its scripts and physics carry on. Not saved,
+		// for whatever hides it to set again.
+		bool IsHidden() const { return m_hidden; };
+		void SetHidden(bool hidden) { m_hidden = hidden; };
+
 		#pragma endregion
 
 		#pragma region Transform
@@ -297,6 +303,8 @@ namespace Loom
 		#pragma endregion
 
 		#pragma region Contents
+
+		bool m_hidden = false;
 
 		std::vector<GameObject*>	m_children{ };
 		std::vector<ComponentBase*> m_components{ };

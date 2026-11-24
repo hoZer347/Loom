@@ -1,5 +1,6 @@
 #include "BuiltInShaders.h"
 
+#include "FogOfWar.h"
 #include "Shaders.h"
 
 #include <algorithm>
@@ -197,6 +198,48 @@ void main()
 }
 )";
 
+		constexpr char FOG_SETTINGS[] = R"(// ===SETTINGS===
+
+shading = off
+shadows = off
+)";
+
+		// Reads the state layer FogOfWarHost's vertex pass keeps: explored, then revealed.
+		const std::string FOG_VERTEX = std::string(R"(
+// ===VERTEX===
+
+layout(location = 0) in vec3 aPos;
+UV_)") + std::to_string(FogOfWarHost::StateLayer) + R"(<vec2>;
+
+uniform mat4 u_model;
+uniform mat4 u_viewProjection;
+
+out vec2 v_state;
+
+void main()
+{
+	v_state = UV_)" + std::to_string(FogOfWarHost::StateLayer) + R"(;
+	gl_Position = u_viewProjection * u_model * vec4(aPos, 1.0);
+}
+)";
+
+		constexpr char FOG_FRAGMENT[] = R"(
+// ===FRAGMENT===
+
+uniform float u_exploredOpacity;
+
+in vec2 v_state;
+
+out vec4 FragColor;
+
+void main()
+{
+	float alpha = (1.0 - v_state.y) * mix(1.0, u_exploredOpacity, v_state.x);
+
+	FragColor = vec4(0.0, 0.0, 0.0, alpha);
+}
+)";
+
 		struct Entry
 		{
 			std::string path;
@@ -218,6 +261,7 @@ void main()
 				{ "Loom/UnlitTextured.shader", Joined(UNLIT_SETTINGS, TEXTURE_VERTEX, TEXTURE_FRAGMENT) },
 				{ "Loom/Transparent.shader", Joined(TRANSPARENT_SETTINGS, COLOR_VERTEX, TRANSPARENT_FRAGMENT) },
 				{ "Loom/Glow.shader", Joined(GLOW_SETTINGS, COLOR_VERTEX, GLOW_FRAGMENT) },
+				{ "Loom/Fog.shader", Joined(FOG_SETTINGS, FOG_VERTEX.c_str(), FOG_FRAGMENT) },
 				{ "Loom/Bloom.loompixel", BLOOM_PASS },
 			};
 

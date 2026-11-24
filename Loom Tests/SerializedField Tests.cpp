@@ -6,6 +6,7 @@
 #include "FieldNames.h"
 #endif
 #include "Asset.h"
+#include "ComponentRegistry.h"
 #include "GameObject.h"
 #include "LoomObject.h"
 #include "Material.h"
@@ -14,6 +15,8 @@
 #include "SceneSerializer.h"
 #include "SerializedField.h"
 #include "Ui.h"
+
+#include "Utilities/AttributeFields.h"
 
 #include <bit>
 #include <limits>
@@ -170,6 +173,39 @@ namespace
 	struct Raw final : Loom::LoomObject
 	{
 		Loom::Serial<std::vector<unsigned int>> words;
+	};
+
+	struct AddFloat final : Loom::TypedModifier<float>
+	{
+		explicit AddFloat(float amount) : amount(amount) { };
+
+		void Apply(float& value) const override { value += amount; };
+
+		float amount;
+	};
+
+	// The field as it was, and as it became.
+	struct PlainRange final : Loom::Component<PlainRange>
+	{
+		Loom::Serial<float> range = 8.0f;
+		Loom::Serial<int> charges = 3;
+	};
+
+	struct AttributeRange final : Loom::Component<AttributeRange>, Loom::AttributeOwner
+	{
+		Loom::Serial<Loom::Attribute<float>> range = 8.0f;
+		Loom::Serial<Loom::Attribute<int>> charges = 3;
+
+		int changes = 0;
+		const void* changedData = nullptr;
+
+		void OnFieldChanged(const Loom::SerializedField& field) override
+		{
+			changes++;
+			changedData = field.data;
+		};
+
+		HOZER_ATTRIBUTES(&range, &charges)
 	};
 
 	// Fields are numbered by declaration order; these are EveryField's.
@@ -1092,6 +1128,219 @@ TEST_SUITE("SerializedField")
 
 		CHECK_FALSE(Field(object, 0).Read("[1, 2.5]"));
 		CHECK_FALSE(Field(object, 0).Read("[-1]"));
+	};
+
+	#pragma endregion
+
+	#pragma region Attributes
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "an Attribute field is a full Attribute that writes only its base, as a Float or Int does")
+	{
+		Loom::Scene scene("attributes");
+		Pump();
+
+		AttributeRange* object = scene.GetRoot().Attach<AttributeRange>();
+		Pump();
+
+		REQUIRE(object->GetFields().size() == 2);
+		CHECK(Field(*object, 0).type == Loom::FieldType::AttributeFloat);
+		CHECK(Field(*object, 1).type == Loom::FieldType::AttributeInt);
+		CHECK(Field(*object, 0).data == &*object->range);
+		CHECK(Field(*object, 1).data == &*object->charges);
+
+		CHECK(Field(*object, 0).Write() == "8");
+		CHECK(Field(*object, 1).Write() == "3");
+
+		object->range->AddModifier<AddFloat>(4.5f);
+
+		CHECK(object->range->Base() == 8.0f);
+		CHECK(object->range->Value() == 12.5f);
+		CHECK(Field(*object, 0).Write() == "8");
+
+		REQUIRE(Field(*object, 0).Read("2.5"));
+		CHECK(object->range->Base() == 2.5f);
+		CHECK(object->range->Value() == 7.0f);
+		CHECK(Field(*object, 0).Write() == "2.5");
+
+		REQUIRE(Field(*object, 1).Read("7"));
+		CHECK(object->charges->Base() == 7);
+
+		CHECK_FALSE(Field(*object, 0).Read("fast"));
+		CHECK_FALSE(Field(*object, 1).Read("1.5"));
+		CHECK(object->range->Base() == 2.5f);
+		CHECK(object->charges->Base() == 7);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "reading an Attribute field sets its base, so listeners hear of it")
+	{
+		Loom::Scene scene("listening");
+		Pump();
+
+		AttributeRange* object = scene.GetRoot().Attach<AttributeRange>();
+		Pump();
+
+		int heard = 0;
+		const Loom::Subscription subscription = object->range->Subscribe([&heard] { heard++; });
+
+		REQUIRE(Field(*object, 0).Read("5"));
+
+		CHECK(heard == 1);
+		CHECK(object->range->Value() == 5.0f);
+
+		object->range = 9.0f;
+
+		CHECK(heard == 2);
+		CHECK(object->range->Base() == 9.0f);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "reaching into an Attribute field is not a change to the scene")
+	{
+		Loom::Scene scene("reaching");
+		Pump();
+
+		AttributeRange* object = scene.GetRoot().Attach<AttributeRange>();
+		Pump();
+
+		const unsigned long long version = object->VersionOf(&*object->range);
+
+		object->range->AddModifier<AddFloat>(1.0f);
+		(void)object->range->Value();
+
+		CHECK(object->VersionOf(&*object->range) == version);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "an Attribute owner can list a Serial's attribute by the Serial's address")
+	{
+		Loom::Scene scene("owner");
+		Pump();
+
+		AttributeRange* object = scene.GetRoot().Attach<AttributeRange>();
+		Pump();
+
+		const std::vector<Loom::AttributeField>& attributes = object->Attributes();
+
+		REQUIRE(attributes.size() == 2);
+		CHECK(attributes[0].Name == "range");
+		CHECK(attributes[0].Attribute == &*object->range);
+		CHECK(attributes[1].Name == "charges");
+		CHECK(attributes[1].Attribute == &*object->charges);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a scene saves an Attribute's base and not its modifiers, and loads it back")
+	{
+		Loom::ComponentRegistry::Register<AttributeRange>("AttributeRange");
+
+		Loom::Scene scene("saved");
+		Pump();
+
+		AttributeRange* object = scene.GetRoot().Attach<AttributeRange>();
+		Pump();
+
+		object->range = 4.25f;
+		object->charges = 6;
+		object->range->AddModifier<AddFloat>(100.0f);
+
+		const std::string text = Loom::SceneSerializer::Serialize(scene.GetRoot());
+
+		CHECK(text.find("4.25") != std::string::npos);
+		CHECK(text.find("104.25") == std::string::npos);
+
+		Loom::GameObject* loaded = Loom::SceneSerializer::Deserialize(text, scene.GetRoot());
+		Pump();
+
+		REQUIRE(loaded != nullptr);
+
+		AttributeRange* copy = loaded->FindComponent<AttributeRange>();
+
+		REQUIRE(copy != nullptr);
+		CHECK(copy->range->Base() == 4.25f);
+		CHECK(copy->range->Value() == 4.25f);
+		CHECK(copy->range->ModifierCount() == 0);
+		CHECK(copy->charges->Base() == 6);
+
+		Loom::ComponentRegistry::Unregister("AttributeRange");
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a Serial<float> and Serial<int> from a saved scene load into Attributes")
+	{
+		Loom::ComponentRegistry::Register<PlainRange>("Ranged");
+
+		Loom::Scene scene("before");
+		Pump();
+
+		PlainRange* plain = scene.GetRoot().Attach<PlainRange>();
+		Pump();
+
+		plain->range = 3.5f;
+		plain->charges = 12;
+
+		const std::string text = Loom::SceneSerializer::Serialize(scene.GetRoot());
+
+		Loom::ComponentRegistry::Unregister("Ranged");
+		Loom::ComponentRegistry::Register<AttributeRange>("Ranged");
+
+		Loom::GameObject* loaded = Loom::SceneSerializer::Deserialize(text, scene.GetRoot());
+		Pump();
+
+		REQUIRE(loaded != nullptr);
+
+		AttributeRange* grown = loaded->FindComponent<AttributeRange>();
+
+		REQUIRE(grown != nullptr);
+		CHECK(grown->range->Base() == 3.5f);
+		CHECK(grown->charges->Base() == 12);
+
+		Loom::ComponentRegistry::Unregister("Ranged");
+	};
+
+	TEST_CASE("copying an Attribute carries the base, and neither its listeners nor its modifiers")
+	{
+		Loom::Attribute<float> original(3.0f);
+		int heard = 0;
+
+		original.AddModifier<AddFloat>(2.0f);
+
+		const Loom::Subscription subscription = original.Subscribe([&heard] { heard++; });
+
+		Loom::Attribute<float> copy = original;
+
+		CHECK(copy.Base() == 3.0f);
+		CHECK(copy.Value() == 3.0f);
+		CHECK(copy.ModifierCount() == 0);
+
+		copy.SetBase(5.0f);
+
+		CHECK(heard == 0);
+		CHECK(original.Base() == 3.0f);
+
+		original = copy;
+
+		CHECK(heard == 1);
+		CHECK(original.Base() == 5.0f);
+		CHECK(original.Value() == 7.0f);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "writing one component's Attribute field into another's moves the base only")
+	{
+		Loom::Scene scene("instancing");
+		Pump();
+
+		AttributeRange* from = scene.GetRoot().Attach<AttributeRange>();
+		AttributeRange* to = scene.GetRoot().Attach<AttributeRange>();
+		Pump();
+
+		from->range = 11.0f;
+		from->range->AddModifier<AddFloat>(1.0f);
+		to->range->AddModifier<AddFloat>(2.0f);
+
+		int heard = 0;
+		const Loom::Subscription subscription = to->range->Subscribe([&heard] { heard++; });
+
+		REQUIRE(Field(*to, 0).Read(Field(*from, 0).Write()));
+
+		CHECK(to->range->Base() == 11.0f);
+		CHECK(to->range->Value() == 13.0f);
+		CHECK(heard == 1);
 	};
 
 	#pragma endregion

@@ -88,6 +88,65 @@ namespace Loom
 
 		constexpr uint32_t IMGUI_DESCRIPTORS = 1024;
 
+		// What a buffer-to-image copy's offset must be a multiple of for RGBA32F.
+		constexpr VkDeviceSize TEXEL_ALIGNMENT = 16;
+
+		constexpr float NO_TEXEL[RGBA] = { 0.0f, 0.0f, 0.0f, 0.0f };
+
+		#pragma endregion
+
+		#pragma region Vertex Passes
+
+		constexpr uint32_t PASS_GROUP_SIZE = 64;
+
+		// Past the uniform block, so no sampler is numbered onto it.
+		constexpr uint32_t PASS_VERTICES_BINDING = Glsl::DEFAULT_BLOCK_BINDING + 1;
+
+		// What a pass is handed as push constants; the wrapper's block below matches.
+		struct PassConstants
+		{
+			uint32_t count;
+			uint32_t strideWords;
+			uint32_t positionWord;
+			uint32_t layerWord;
+			uint32_t layerWords;
+		};
+
+		// The kept vertices as words, and the stage's one entry. Thread 0 also writes the
+		// repeat of the first vertex that closes a line loop.
+		const char* const PASS_PRELUDE =
+			"layout(local_size_x = 64) in;\n"
+			"layout(std430, binding = 17) buffer loom_Vertices { uint loom_words[]; };\n"
+			"layout(push_constant) uniform loom_Constants\n"
+			"{\n"
+			"	uint count;\n"
+			"	uint strideWords;\n"
+			"	uint positionWord;\n"
+			"	uint layerWord;\n"
+			"	uint layerWords;\n"
+			"} loom_pass;\n"
+			"#line 1\n";
+
+		const char* const PASS_ENTRY =
+			"\nvoid main()\n"
+			"{\n"
+			"	uint loom_index = gl_GlobalInvocationID.x;\n"
+			"	if (loom_index >= loom_pass.count)\n"
+			"		return;\n"
+			"	uint loom_first = loom_index * loom_pass.strideWords;\n"
+			"	uint loom_at = loom_first + loom_pass.positionWord;\n"
+			"	vec3 loom_position = vec3(uintBitsToFloat(loom_words[loom_at]), uintBitsToFloat(loom_words[loom_at + 1u]), uintBitsToFloat(loom_words[loom_at + 2u]));\n"
+			"	uvec4 loom_in = uvec4(0u);\n"
+			"	for (uint i = 0u; i < loom_pass.layerWords; i++)\n"
+			"		loom_in[i] = loom_words[loom_first + loom_pass.layerWord + i];\n"
+			"	uvec4 loom_out = VertexPass(loom_position, loom_in);\n"
+			"	for (uint i = 0u; i < loom_pass.layerWords; i++)\n"
+			"		loom_words[loom_first + loom_pass.layerWord + i] = loom_out[i];\n"
+			"	if (loom_index == 0u)\n"
+			"		for (uint i = 0u; i < loom_pass.layerWords; i++)\n"
+			"			loom_words[loom_pass.count * loom_pass.strideWords + loom_pass.layerWord + i] = loom_out[i];\n"
+			"}\n";
+
 		#pragma endregion
 
 		#pragma region Vertex Layout
@@ -717,7 +776,7 @@ namespace Loom
 			kept.count = count;
 			kept.layout = layout;
 			kept.streamed.assign(data, data + count * FloatsPerVertex(layout));
-			kept.settles = usage == GL_STATIC_DRAW_ && count > 0;
+			kept.settles = (usage == GL_STATIC_DRAW_ || kept.resident) && count > 0;
 			kept.setOn = m_framesBegun;
 		};
 
@@ -911,6 +970,172 @@ namespace Loom
 
 			if (depthView)
 				DestroyTexture(depthView);
+		};
+
+		#pragma endregion
+
+		#pragma region Vertex Passes
+
+		uint32_t CreateVertexPass(const std::string& name, const std::string& code) override
+		{
+			const Glsl::Program compiled = Glsl::CompileCompute(PASS_PRELUDE + code + PASS_ENTRY);
+
+			if (!compiled.compiled)
+				throw std::runtime_error("Shader compile error in " + name + ":\n" + compiled.log);
+
+			const std::vector<uint32_t>& spirv = compiled.spirv[0];
+
+			Program program;
+			program.name = name;
+			program.compute = true;
+
+			Reflect(program, spirv);
+
+			VkShaderModuleCreateInfo module{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+			module.codeSize = spirv.size() * sizeof(uint32_t);
+			module.pCode = spirv.data();
+			vkCreateShaderModule(m_device, &module, nullptr, &program.modules[0]);
+
+			std::vector<VkDescriptorSetLayoutBinding> bindings;
+
+			if (program.blockSize)
+				bindings.push_back({ Glsl::DEFAULT_BLOCK_BINDING, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr });
+
+			for (const auto& [samplerName, sampler] : program.samplers)
+				bindings.push_back({ sampler.binding, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr });
+
+			bindings.push_back({ PASS_VERTICES_BINDING, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr });
+
+			VkDescriptorSetLayoutCreateInfo set{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+			set.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
+			set.bindingCount = (uint32_t)bindings.size();
+			set.pBindings = bindings.data();
+			vkCreateDescriptorSetLayout(m_device, &set, nullptr, &program.setLayout);
+
+			const VkPushConstantRange constants = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PassConstants) };
+
+			VkPipelineLayoutCreateInfo layout{ VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+			layout.setLayoutCount = 1;
+			layout.pSetLayouts = &program.setLayout;
+			layout.pushConstantRangeCount = 1;
+			layout.pPushConstantRanges = &constants;
+			vkCreatePipelineLayout(m_device, &layout, nullptr, &program.layout);
+
+			VkComputePipelineCreateInfo pipeline{ VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+			pipeline.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+			pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+			pipeline.stage.module = program.modules[0];
+			pipeline.stage.pName = "main";
+			pipeline.layout = program.layout;
+
+			Succeeded(vkCreateComputePipelines(m_device, VK_NULL_HANDLE, 1, &pipeline, nullptr, &program.computePipeline), ("creating the pass " + name).c_str());
+
+			program.block.assign(program.blockSize, 0);
+
+			const uint32_t handle = m_nextHandle++;
+			m_programs.emplace(handle, std::move(program));
+
+			return handle;
+		};
+
+		void DeleteVertexPass(uint32_t pass) override
+		{
+			DeleteProgram(pass);
+		};
+
+		void RunVertexPass(uint32_t pass, uint32_t vertices, uint32_t layer) override
+		{
+			const auto program = m_programs.find(pass);
+			const auto found = m_kept.find(vertices);
+
+			if (!m_recording || program == m_programs.end() || !program->second.compute || !program->second.computePipeline || found == m_kept.end())
+				return;
+
+			Kept& kept = found->second;
+
+			const auto own = std::find_if(kept.layout.layers.begin(), kept.layout.layers.end(),
+				[layer](const UVLayout& candidate) { return candidate.id == layer; });
+
+			if (kept.count == 0 || own == kept.layout.layers.end())
+				return;
+
+			if (!kept.buffer)
+			{
+				kept.resident = true;
+				Settle(kept);
+
+				if (!kept.buffer)
+					return;
+			};
+
+			PassConstants constants;
+			constants.count = (uint32_t)kept.count;
+			constants.strideWords = (uint32_t)FloatsPerVertex(kept.layout);
+			constants.positionWord = 0;
+			constants.layerWord = (uint32_t)SourceOf(kept.layout, { layer, 0 }).offset;
+			constants.layerWords = std::min(own->words, WordsPerUVLocation);
+
+			EndRendering();
+
+			const VkCommandBuffer command = Command();
+
+			BarrierBuffer(command, kept.buffer,
+				VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+				VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+
+			vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, program->second.computePipeline);
+
+			const VkDescriptorBufferInfo storage = { kept.buffer, 0, VK_WHOLE_SIZE };
+			PushDescriptors(command, VK_PIPELINE_BIND_POINT_COMPUTE, program->second, &storage);
+
+			vkCmdPushConstants(command, program->second.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(constants), &constants);
+			vkCmdDispatch(command, (constants.count + PASS_GROUP_SIZE - 1) / PASS_GROUP_SIZE, 1, 1);
+
+			BarrierBuffer(command, kept.buffer,
+				VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+				VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+		};
+
+		uint32_t CreateDataTexture() override
+		{
+			Texture texture;
+			texture.sampler = CreateSampler(false, VK_FILTER_NEAREST);
+
+			const uint32_t handle = Add(std::move(texture));
+			SetDataTexture(handle, 1, 1, NO_TEXEL);
+
+			return handle;
+		};
+
+		void SetDataTexture(uint32_t handle, int width, int height, const float* texels) override
+		{
+			const auto found = m_textures.find(handle);
+
+			if (found == m_textures.end() || width <= 0 || height <= 0 || !texels)
+				return;
+
+			Texture& texture = found->second;
+
+			if (!texture.color.image || texture.width != width || texture.height != height)
+			{
+				Attachment replacement;
+
+				if (!CreateAttachment(replacement, DATA_TARGET_FORMAT, width, height,
+					VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT))
+				{
+					std::cerr << "Vulkan: a " << width << 'x' << height << " data texture could not be allocated" << std::endl;
+					return;
+				};
+
+				if (texture.color.image)
+					Defer([this, old = texture.color]() mutable { DestroyAttachment(old); });
+
+				texture.color = replacement;
+				texture.width = width;
+				texture.height = height;
+			};
+
+			Upload(texture.color, width, height, texels);
 		};
 
 		#pragma endregion
@@ -1119,6 +1344,10 @@ namespace Loom
 			ByName<Sampler> samplers;
 
 			std::unordered_map<PipelineKey, VkPipeline, PipelineKeyHash> pipelines;
+
+			// A vertex pass has its one compute stage in modules[0] and its pipeline here.
+			bool compute = false;
+			VkPipeline computePipeline = VK_NULL_HANDLE;
 		};
 
 		struct Chunk
@@ -1140,6 +1369,9 @@ namespace Loom
 			VertexLayout layout;
 			bool settles = false;
 			unsigned long long setOn = 0;
+
+			// A vertex pass has run on them, so they stay on the GPU, where it writes them.
+			bool resident = false;
 		};
 
 		struct Allocation
@@ -1188,6 +1420,61 @@ namespace Loom
 			vkCmdBindVertexBuffers(command, VERTEX_BINDING, 1, &vertexData.buffer, &vertexData.offset);
 		};
 
+		// Hands a program its uniform block, samplers and, for a pass, the vertices.
+		void PushDescriptors(VkCommandBuffer command, VkPipelineBindPoint bindPoint, Program& program, const VkDescriptorBufferInfo* storage)
+		{
+			// Members so a draw allocates nothing; reserved so image pointers stay put.
+			std::vector<VkWriteDescriptorSet>& writes = m_writes;
+			std::vector<VkDescriptorImageInfo>& images = m_images;
+			writes.clear();
+			images.clear();
+			images.reserve(program.samplers.size());
+
+			VkDescriptorBufferInfo block{ };
+
+			if (program.blockSize)
+			{
+				const Allocation uniforms = Allocate(program.blockSize, m_uniformAlignment);
+				memcpy(uniforms.mapped, program.block.data(), program.blockSize);
+
+				block = { uniforms.buffer, uniforms.offset, program.blockSize };
+
+				VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+				write.dstBinding = Glsl::DEFAULT_BLOCK_BINDING;
+				write.descriptorCount = 1;
+				write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+				write.pBufferInfo = &block;
+				writes.push_back(write);
+			};
+
+			for (const auto& [name, sampler] : program.samplers)
+			{
+				const Texture& texture = SampledTexture(sampler);
+				const VkSampler sampling = program.pixelated && !sampler.shadow ? m_nearestSampler : texture.sampler;
+				images.push_back({ sampling, texture.Sampled().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL });
+
+				VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+				write.dstBinding = sampler.binding;
+				write.descriptorCount = 1;
+				write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				write.pImageInfo = &images.back();
+				writes.push_back(write);
+			};
+
+			if (storage)
+			{
+				VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
+				write.dstBinding = PASS_VERTICES_BINDING;
+				write.descriptorCount = 1;
+				write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+				write.pBufferInfo = storage;
+				writes.push_back(write);
+			};
+
+			if (!writes.empty())
+				m_pushDescriptorSet(command, bindPoint, program.layout, 0, (uint32_t)writes.size(), writes.data());
+		};
+
 		// Once, or once per instance.
 		void DrawKept(uint32_t program, uint32_t primitive, uint32_t handle, const float* instances, size_t instanceCount)
 		{
@@ -1199,7 +1486,7 @@ namespace Loom
 			Kept& kept = found->second;
 
 			// Moving costs a GPU wait, so only vertices stable for a whole frame move.
-			if (!kept.buffer && kept.settles && kept.setOn != m_framesBegun)
+			if (!kept.buffer && kept.settles && (kept.resident || kept.setOn != m_framesBegun))
 				Settle(kept);
 
 			DrawWith(program, primitive, kept.count, kept.layout, instanceCount,
@@ -1292,46 +1579,7 @@ namespace Loom
 				vkCmdBindVertexBuffers(command, NO_UV_BINDING, 1, &noUV.buffer, &noUV.offset);
 			};
 
-			// Members so a draw allocates nothing; reserved so image pointers stay put.
-			std::vector<VkWriteDescriptorSet>& writes = m_writes;
-			std::vector<VkDescriptorImageInfo>& images = m_images;
-			writes.clear();
-			images.clear();
-			images.reserve(program.samplers.size());
-
-			VkDescriptorBufferInfo block{ };
-
-			if (program.blockSize)
-			{
-				const Allocation uniforms = Allocate(program.blockSize, m_uniformAlignment);
-				memcpy(uniforms.mapped, program.block.data(), program.blockSize);
-
-				block = { uniforms.buffer, uniforms.offset, program.blockSize };
-
-				VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-				write.dstBinding = Glsl::DEFAULT_BLOCK_BINDING;
-				write.descriptorCount = 1;
-				write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-				write.pBufferInfo = &block;
-				writes.push_back(write);
-			};
-
-			for (const auto& [name, sampler] : program.samplers)
-			{
-				const Texture& texture = SampledTexture(sampler);
-				const VkSampler sampling = program.pixelated && !sampler.shadow ? m_nearestSampler : texture.sampler;
-				images.push_back({ sampling, texture.Sampled().view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL });
-
-				VkWriteDescriptorSet write{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET };
-				write.dstBinding = sampler.binding;
-				write.descriptorCount = 1;
-				write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				write.pImageInfo = &images.back();
-				writes.push_back(write);
-			};
-
-			if (!writes.empty())
-				m_pushDescriptorSet(command, VK_PIPELINE_BIND_POINT_GRAPHICS, program.layout, 0, (uint32_t)writes.size(), writes.data());
+			PushDescriptors(command, VK_PIPELINE_BIND_POINT_GRAPHICS, program, nullptr);
 
 			vkCmdDraw(command, (uint32_t)drawn, (uint32_t)instances, 0, 0);
 		};
@@ -2148,6 +2396,8 @@ namespace Loom
 						program.members[member.name] = { member.offset, member.size, member.numeric.matrix.stride };
 					};
 				}
+				else if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_STORAGE_BUFFER && binding->binding == PASS_VERTICES_BINDING)
+					continue;
 				else if (binding->descriptor_type == SPV_REFLECT_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
 					program.samplers[binding->name] = { binding->binding, binding->image.depth == 1 };
 				else
@@ -2248,7 +2498,7 @@ namespace Loom
 			chunk.size = std::max(CHUNK_SIZE, size);
 
 			void* mapped = nullptr;
-			CreateBuffer(chunk.size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, chunk.buffer, chunk.memory, &mapped);
+			CreateBuffer(chunk.size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, chunk.buffer, chunk.memory, &mapped);
 
 			chunk.mapped = (uint8_t*)mapped;
 			chunk.used = size;
@@ -2425,6 +2675,9 @@ namespace Loom
 				if (pipeline)
 					vkDestroyPipeline(m_device, pipeline, nullptr);
 
+			if (program.computePipeline)
+				vkDestroyPipeline(m_device, program.computePipeline, nullptr);
+
 			for (VkShaderModule module : program.modules)
 				if (module)
 					vkDestroyShaderModule(m_device, module, nullptr);
@@ -2435,9 +2688,76 @@ namespace Loom
 
 		#pragma endregion
 
+		#pragma region Transfers
+
+		// Copies texels in with the frame's commands, so nothing waits, or at once when no frame is being recorded.
+		void Upload(Attachment& color, int width, int height, const float* texels)
+		{
+			const VkDeviceSize size = (VkDeviceSize)width * height * RGBA * sizeof(float);
+
+			const auto record = [&color, width, height](VkCommandBuffer command, VkBuffer buffer, VkDeviceSize offset)
+			{
+				Transition(command, color.image, VK_IMAGE_ASPECT_COLOR_BIT, color.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+				VkBufferImageCopy copy{ };
+				copy.bufferOffset = offset;
+				copy.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+				copy.imageExtent = { (uint32_t)width, (uint32_t)height, 1 };
+				vkCmdCopyBufferToImage(command, buffer, color.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+
+				Transition(command, color.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+			};
+
+			if (m_recording)
+			{
+				EndRendering();
+
+				const Allocation staging = Allocate(size, TEXEL_ALIGNMENT);
+				memcpy(staging.mapped, texels, size);
+
+				record(Command(), staging.buffer, staging.offset);
+			}
+			else
+			{
+				VkBuffer staging = VK_NULL_HANDLE;
+				VkDeviceMemory memory = VK_NULL_HANDLE;
+				void* mapped = nullptr;
+
+				if (!CreateBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, staging, memory, &mapped))
+					return;
+
+				memcpy(mapped, texels, size);
+				Immediately([&record, staging](VkCommandBuffer command) { record(command, staging, 0); });
+				DestroyBuffer(staging, memory);
+			};
+
+			color.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		};
+
+		static void BarrierBuffer(
+			VkCommandBuffer command,
+			VkBuffer buffer,
+			VkPipelineStageFlags fromStage,
+			VkAccessFlags fromAccess,
+			VkPipelineStageFlags toStage,
+			VkAccessFlags toAccess)
+		{
+			VkBufferMemoryBarrier barrier{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+			barrier.srcAccessMask = fromAccess;
+			barrier.dstAccessMask = toAccess;
+			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+			barrier.buffer = buffer;
+			barrier.size = VK_WHOLE_SIZE;
+
+			vkCmdPipelineBarrier(command, fromStage, toStage, 0, 0, nullptr, 1, &barrier, 0, nullptr);
+		};
+
+		#pragma endregion
+
 		#pragma region Kept Vertices
 
-		// Moves vertices onto the GPU, first repeated for loops; left streamed if out of room.
+		// Moves vertices onto the GPU, first repeated for loops; left streamed if out of room. A pass writes them as storage.
 		void Settle(Kept& kept)
 		{
 			kept.settles = false;
@@ -2455,7 +2775,7 @@ namespace Loom
 			memcpy(mapped, kept.streamed.data(), kept.count * stride);
 			memcpy((uint8_t*)mapped + kept.count * stride, kept.streamed.data(), stride);
 
-			if (CreateBuffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+			if (CreateBuffer(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 				kept.buffer, kept.memory, nullptr, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT))
 			{
 				Immediately([&kept, size, staging](VkCommandBuffer command)
@@ -2465,13 +2785,13 @@ namespace Loom
 
 					VkBufferMemoryBarrier copied{ VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
 					copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-					copied.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+					copied.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
 					copied.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 					copied.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 					copied.buffer = kept.buffer;
 					copied.size = VK_WHOLE_SIZE;
 
-					vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, 0, nullptr, 1, &copied, 0, nullptr);
+					vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1, &copied, 0, nullptr);
 				});
 
 				kept.streamed.clear();

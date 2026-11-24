@@ -531,6 +531,10 @@ namespace Loom
 		// One a pixel, as ImGui drags a whole number by default.
 		constexpr float integer_drag_speed = 1.0f;
 
+		// Room for, and significant digits in, the modified value an Attribute shows beside its base.
+		constexpr size_t attribute_readout_length = 32;
+		constexpr int attribute_readout_digits = 6;
+
 		// A MultilineText field's box shows its lines and one more to type on, within these.
 		constexpr int min_text_lines = 3;
 		constexpr int max_text_lines = 12;
@@ -736,6 +740,7 @@ namespace Loom
 			switch (field.type)
 			{
 			case FieldType::Int:	return *(int*)field.data;
+			case FieldType::AttributeInt:	return ((Attribute<int>*)field.data)->Base();
 			case FieldType::UInt:	return *(unsigned int*)field.data;
 			default:				return *(long long*)field.data;
 			};
@@ -746,14 +751,54 @@ namespace Loom
 			switch (field.type)
 			{
 			case FieldType::Int:	*(int*)field.data = (int)value;						break;
+			case FieldType::AttributeInt:	((Attribute<int>*)field.data)->SetBase((int)value);	break;
 			case FieldType::UInt:	*(unsigned int*)field.data = (unsigned int)value;	break;
 			default:				*(long long*)field.data = value;					break;
 			};
 		};
 
+		// What an Attribute shows beside its base once modifiers change it, and nothing while they do not.
+		template <typename T>
+		std::string ModifiedReadout(T base, T value)
+		{
+			if (value == base)
+				return { };
+
+			if constexpr (std::is_floating_point_v<T>)
+			{
+				char text[attribute_readout_length];
+				snprintf(text, sizeof(text), "-> %.*g", attribute_readout_digits, value);
+				return text;
+			}
+			else return "-> " + std::to_string(value);
+		};
+
+		// A text field that is one of the choices, which shows as itself even when it is none of them.
+		bool DrawStringChoiceField(const char* label, std::string& text, const std::vector<std::string>& choices, bool mixed)
+		{
+			bool changed = false;
+
+			if (ImGui::BeginCombo(label, mixed ? MIXED_VALUE : text.c_str()))
+			{
+				for (const std::string& choice : choices)
+					if (ImGui::Selectable(choice.c_str(), !mixed && choice == text) && (mixed || choice != text))
+					{
+						text = choice;
+						changed = true;
+					};
+
+				ImGui::EndCombo();
+			};
+
+			return changed;
+		};
+
 		// A value that is none of the choices shows as its number.
 		bool DrawChoiceField(const char* label, const SerializedField& field, const std::vector<std::string>& choices, bool mixed)
 		{
+			if (field.type == FieldType::String)
+				return DrawStringChoiceField(label, *(std::string*)field.data, choices, mixed);
+
 			const long long value = IntegerOf(field);
 			const bool known = value >= 0 && value < (long long)choices.size();
 			const std::string shown = mixed ? MIXED_VALUE : known ? choices[(size_t)value] : std::to_string(value);
@@ -5061,6 +5106,54 @@ namespace Loom
 			case FieldType::Float:
 				changed = ImGui::DragFloat(label, (float*)field.data, drag_speed, 0.0f, 0.0f, mixed ? MIXED_VALUE : float_format, mixed_flags);
 				break;
+
+			case FieldType::AttributeFloat:
+			{
+				Attribute<float>& attribute = *(Attribute<float>*)field.data;
+				const std::string modified = mixed ? std::string() : ModifiedReadout(attribute.Base(), attribute.Value());
+
+				if (!modified.empty())
+					ImGui::SetNextItemWidth(-(ImGui::CalcTextSize(modified.c_str()).x + ImGui::GetStyle().ItemSpacing.x));
+
+				float base = attribute.Base();
+
+				if (ImGui::DragFloat(label, &base, drag_speed, 0.0f, 0.0f, mixed ? MIXED_VALUE : float_format, mixed_flags))
+				{
+					attribute.SetBase(base);
+					changed = true;
+				};
+
+				if (!modified.empty())
+				{
+					ImGui::SameLine();
+					ImGui::TextDisabled("%s", modified.c_str());
+				};
+			}
+			break;
+
+			case FieldType::AttributeInt:
+			{
+				Attribute<int>& attribute = *(Attribute<int>*)field.data;
+				const std::string modified = mixed ? std::string() : ModifiedReadout(attribute.Base(), attribute.Value());
+
+				if (!modified.empty())
+					ImGui::SetNextItemWidth(-(ImGui::CalcTextSize(modified.c_str()).x + ImGui::GetStyle().ItemSpacing.x));
+
+				int base = attribute.Base();
+
+				if (ImGui::DragScalar(label, ImGuiDataType_S32, &base, integer_drag_speed, nullptr, nullptr, integer_format))
+				{
+					attribute.SetBase(base);
+					changed = true;
+				};
+
+				if (!modified.empty())
+				{
+					ImGui::SameLine();
+					ImGui::TextDisabled("%s", modified.c_str());
+				};
+			}
+			break;
 
 			case FieldType::Double:
 				changed = ImGui::DragScalar(label, ImGuiDataType_Double, field.data, drag_speed, nullptr, nullptr, mixed ? MIXED_VALUE : double_format, mixed_flags);

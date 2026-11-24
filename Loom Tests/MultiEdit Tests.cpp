@@ -23,12 +23,15 @@ namespace
 	{
 		Loom::Serial<std::string> label = "unset";
 		Loom::Serial<glm::vec3> offset{ };
+		Loom::Serial<Loom::Attribute<float>> range = 1.0f;
 
 		int changes = 0;
+		const void* changedData = nullptr;
 
-		void OnFieldChanged(const Loom::SerializedField&) override
+		void OnFieldChanged(const Loom::SerializedField& field) override
 		{
 			changes++;
+			changedData = field.data;
 		};
 	};
 
@@ -203,6 +206,35 @@ TEST_SUITE("MultiEdit")
 		CHECK((const glm::vec3&)b->offset == glm::vec3(0.0f, 5.0f, 7.0f));
 		CHECK(b->changes == 2);
 		CHECK(a->changes == 0);
+	};
+
+	TEST_CASE_FIXTURE(Selected, "an Attribute's base is mixed and spread like a number, and the others hear of it")
+	{
+		Loom::GameObject& root = scene->GetRoot();
+		Marked* a = Attach<Marked>(*Add(root, "A"));
+		Marked* b = Attach<Marked>(*Add(root, "B"));
+
+		const size_t range = IndexOf(*a, &(const Loom::Attribute<float>&)a->range);
+		const std::vector<Loom::LoomObject*> objects{ a, b };
+
+		REQUIRE(range < a->GetFields().size());
+		CHECK(Loom::MultiEdit::AxisCount(*a, range) == 0);
+		CHECK_FALSE(Loom::MultiEdit::Mixed(objects, range));
+
+		int heard = 0;
+		const Loom::Subscription subscription = b->range->Subscribe([&heard] { heard++; });
+
+		a->range->SetBase(6.0f);
+
+		CHECK(Loom::MultiEdit::Mixed(objects, range));
+
+		Loom::MultiEdit::Spread(objects, range);
+
+		CHECK(b->range->Base() == 6.0f);
+		CHECK(heard == 1);
+		CHECK(b->changes == 1);
+		CHECK(b->changedData == &*b->range);
+		CHECK_FALSE(Loom::MultiEdit::Mixed(objects, range));
 	};
 
 	TEST_CASE_FIXTURE(Selected, "shifting moves the rest by as much as the first moved, so each keeps its own value")

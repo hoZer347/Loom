@@ -6,7 +6,9 @@
 
 #include <initializer_list>
 #include <string>
+#include <type_traits>
 #include <typeinfo>
+#include <utility>
 #include <vector>
 
 
@@ -103,12 +105,28 @@ namespace Loom
 			};
 		};
 
+		/// What HOZER_ATTRIBUTES takes for each argument: an attribute's address, or the
+		/// address of a Serial holding one, so HOZER_ATTRIBUTES(&range) works for a
+		/// Serial<Attribute<float>> range as it does for a bare Attribute.
+		struct Pointer final
+		{
+			Pointer(AttributeBase* attribute) : Target(attribute) { };
+
+			template <typename _Serial>
+				requires (
+					!std::is_convertible_v<_Serial*, AttributeBase*>
+					&& std::is_base_of_v<AttributeBase, std::remove_cvref_t<decltype(*std::declval<_Serial&>())>>)
+			Pointer(_Serial* serial) : Target(&*(*serial)) { };
+
+			AttributeBase* Target = nullptr;
+		};
+
 		/// Pairs the stringified argument list with the pointers it produced. Called by
 		/// HOZER_ATTRIBUTES; not meant to be used directly.
 		static void Zip(
 			std::vector<AttributeField>& into,
 			const char* names,
-			std::initializer_list<AttributeBase*> attributes);
+			std::initializer_list<Pointer> attributes);
 
 		AttributeFields() = delete;
 	};

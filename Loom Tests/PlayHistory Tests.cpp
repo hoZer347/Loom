@@ -27,6 +27,7 @@ namespace
 	{
 		Loom::Serial<std::string> label = "unset";
 		Loom::Serial<PlayMarker*> partner;
+		Loom::Serial<Loom::Attribute<float>> range = 1.0f;
 	};
 
 	// A scene with one child to edit, as the Inspector would while playing.
@@ -213,6 +214,30 @@ TEST_SUITE("PlayHistory")
 
 		CHECK(history.Redo() == Stepped{ cube });
 		CHECK(*marker->label == "second");
+	};
+
+	TEST_CASE_FIXTURE(Running, "an edit to an Attribute's base goes back and forward, and its modifiers stay")
+	{
+		struct Add final : Loom::TypedModifier<float>
+		{
+			void Apply(float& value) const override { value += 10.0f; };
+		};
+
+		PlayMarker* marker = Marker("first");
+
+		marker->range->AddModifier<Add>();
+
+		Edit(*marker, marker->range, 4.0f);
+
+		CHECK(marker->range->Base() == 4.0f);
+		CHECK(marker->range->Value() == 14.0f);
+
+		CHECK(history.Undo() == Stepped{ cube });
+		CHECK(marker->range->Base() == 1.0f);
+		CHECK(marker->range->Value() == 11.0f);
+
+		CHECK(history.Redo() == Stepped{ cube });
+		CHECK(marker->range->Base() == 4.0f);
 	};
 
 	TEST_CASE_FIXTURE(Running, "a new edit drops what was undone")

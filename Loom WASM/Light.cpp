@@ -334,7 +334,7 @@ vec3 LoomLight(vec3 normal)
 
 	void Light::DrawCasters(GameObject& gameObject, MeshBatch& batch) const
 	{
-		if (gameObject.IsDisabled())
+		if (gameObject.IsDisabled() || gameObject.IsHidden())
 			return;
 
 		// By type name, as GetComponent matches, since a script library's Mesh has its own type info.

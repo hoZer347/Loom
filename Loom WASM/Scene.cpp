@@ -4,6 +4,7 @@
 #include "Collider.h"
 #include "ComponentRegistry.h"
 #include "Engine.h"
+#include "FogOfWar.h"
 #include "Jobs.h"
 #include "Lane.h"
 #include "Light.h"
@@ -189,6 +190,9 @@ namespace Loom
 		if (seen == nullptr)
 			seen = FirstAmong<Camera>(allScenes);
 
+		// Before the shadow map, so what it hides casts none.
+		FogOfWarHost::Prepare(*this);
+
 		Light* light = LightFor(*this, allScenes);
 
 		// The shadow map is finished first, holding every visible scene the light falls on.
@@ -231,6 +235,11 @@ namespace Loom
 
 			if (Renderer* renderer = Renderer::Get())
 				renderer->SetCullFace(CullFace::None);
+		};
+
+		{
+			LOOM_STAGE("FogOfWarHost::DrawAll");
+			FogOfWarHost::DrawAll(*this);
 		};
 
 		{

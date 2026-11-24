@@ -57,6 +57,12 @@ namespace Loom
 		// Files in the project, each written as an Asset is, in brackets. The
 		// editor draws each as an Asset field.
 		AssetList,
+
+		// The base of an Attribute<float> or Attribute<int>, written as a Float
+		// or Int is. Reading sets the base, so its listeners and triggers hear
+		// of it, and the modifiers over it are runtime only.
+		AttributeFloat,
+		AttributeInt,
 	};
 
 	#pragma region Names

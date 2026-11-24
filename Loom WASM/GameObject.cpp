@@ -296,7 +296,7 @@ namespace Loom
 
 	void GameObject::Render()
 	{
-		if (m_disabled)
+		if (m_disabled || m_hidden)
 			return;
 
 		if (m_threadID != Unprocessed)

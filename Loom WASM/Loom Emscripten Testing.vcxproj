@@ -194,6 +194,8 @@
     <ClCompile Include="PixelPass.cpp" />
     <ClCompile Include="PixelShader.cpp" />
     <ClCompile Include="ComputeShader.cpp" />
+    <ClCompile Include="FogOfWar.cpp" />
+    <ClCompile Include="FogOfWarHost.cpp" />
     <ClCompile Include="Sprite.cpp" />
     <ClCompile Include="Ui.cpp" />
     <ClCompile Include="RichText.cpp" />
@@ -274,6 +276,7 @@
     <ClInclude Include="PixelPass.h" />
     <ClInclude Include="PixelShader.h" />
     <ClInclude Include="ComputeShader.h" />
+    <ClInclude Include="FogOfWar.h" />
     <ClInclude Include="Sprite.h" />
     <ClInclude Include="Ui.h" />
     <ClInclude Include="RichText.h" />

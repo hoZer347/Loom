@@ -1,0 +1,3 @@
+name=FogOfWar
+scripts=Scripts/FogOfWarScripts.vcxproj
+library=Build/FogOfWarScripts.dll

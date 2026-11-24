@@ -3,13 +3,13 @@
 
 namespace Loom
 {
-	// Strips the & and spacing, and keeps a qualified expression's last hop.
+	// Strips the & or *, and spacing, and keeps a qualified expression's last hop.
 	static std::string CleanName(const std::string& raw)
 	{
 		size_t begin = 0;
 		size_t end = raw.size();
 
-		while (begin < end && (raw[begin] == ' ' || raw[begin] == '\t' || raw[begin] == '&'))
+		while (begin < end && (raw[begin] == ' ' || raw[begin] == '\t' || raw[begin] == '&' || raw[begin] == '*'))
 			begin++;
 
 		while (end > begin && (raw[end - 1] == ' ' || raw[end - 1] == '\t'))
@@ -31,7 +31,7 @@ namespace Loom
 	void AttributeFields::Zip(
 		std::vector<AttributeField>& into,
 		const char* names,
-		std::initializer_list<AttributeBase*> attributes)
+		std::initializer_list<Pointer> attributes)
 	{
 		const std::string list = names ? names : "";
 
@@ -64,12 +64,12 @@ namespace Loom
 
 		size_t index = 0;
 
-		for (AttributeBase* attribute : attributes)
+		for (const Pointer& attribute : attributes)
 		{
 			into.push_back(
 				AttributeField{
 					index < split.size() ? CleanName(split[index]) : std::string(),
-					attribute });
+					attribute.Target });
 
 			index++;
 		};
