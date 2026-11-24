@@ -79,13 +79,16 @@ TEST_SUITE("WindowFrame")
 	constexpr std::chrono::milliseconds held_for{ 200 };
 	constexpr std::chrono::milliseconds nested_for{ 50 };
 
+	// Far over the one redraw a timer alone gives, and far under what a hidden window manages.
+	constexpr int redraws_to_a_timer = 4;
+
 	int s_redraws = 0;
 	int s_depth = 0;
 	int s_deepest = 0;
 	int s_nestedTimers = 0;
 	HWND s_window = nullptr;
 
-	// Messages for window until length has passed, as the OS's own loop dispatches them.
+	// Messages for every window on the thread until length has passed, as the OS's own loop dispatches them, counting window's timers.
 	int Pump(HWND window, std::chrono::milliseconds length)
 	{
 		int timers = 0;
@@ -95,9 +98,9 @@ TEST_SUITE("WindowFrame")
 		{
 			MSG message;
 
-			while (std::chrono::steady_clock::now() < end && PeekMessageW(&message, window, 0, 0, PM_REMOVE))
+			while (std::chrono::steady_clock::now() < end && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
 			{
-				if (message.message == WM_TIMER)
+				if (message.message == WM_TIMER && message.hwnd == window)
 					timers++;
 
 				DispatchMessageW(&message);
@@ -194,15 +197,30 @@ TEST_SUITE("WindowFrame")
 
 	TEST_CASE_FIXTURE(HiddenWindow, "a window held still redraws over and over, and its timer still comes between them")
 	{
-		// Far over the one redraw a timer alone gives, and far under what a hidden window manages.
-		constexpr int redraws_to_a_timer = 4;
-
 		Loom::WindowFrame frame;
 		frame.Install(window, Count);
 
 		SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
 		const int timers = Pump(hwnd, held_for);
 		SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+
+		REQUIRE(timers > 0);
+		CHECK(s_redraws >= timers * redraws_to_a_timer);
+	};
+
+	TEST_CASE_FIXTURE(HiddenWindow, "a message for another of the thread's windows does not hold up a held window's frames")
+	{
+		const HWND other = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+		REQUIRE(other != nullptr);
+
+		Loom::WindowFrame frame;
+		frame.Install(window, Count);
+
+		SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+		PostMessageW(other, WM_NULL, 0, 0);
+		const int timers = Pump(hwnd, held_for);
+		SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+		DestroyWindow(other);
 
 		REQUIRE(timers > 0);
 		CHECK(s_redraws >= timers * redraws_to_a_timer);
