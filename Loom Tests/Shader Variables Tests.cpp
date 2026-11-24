@@ -179,6 +179,47 @@ TEST_SUITE("Shader variables")
 		CHECK(values.Find({ "u_other", Loom::UniformType::Vec3 }) == nullptr);
 	};
 
+	TEST_CASE("values that are equal hash alike, and a name, type, component or texture that differs tells them apart")
+	{
+		const auto values = [](const std::string& name, Loom::UniformType type, double speed, const std::string& texture)
+		{
+			Loom::UniformValues made;
+			made.Set(name, type, { speed });
+			made.SetTexture("u_albedo", texture);
+
+			return made;
+		};
+
+		const uint64_t hash = values("u_speed", Loom::UniformType::Float, 1.0, "brick.png").Hash();
+
+		CHECK(values("u_speed", Loom::UniformType::Float, 1.0, "brick.png").Hash() == hash);
+		CHECK(values("u_pace", Loom::UniformType::Float, 1.0, "brick.png").Hash() != hash);
+		CHECK(values("u_speed", Loom::UniformType::Int, 1.0, "brick.png").Hash() != hash);
+		CHECK(values("u_speed", Loom::UniformType::Float, 2.0, "brick.png").Hash() != hash);
+		CHECK(values("u_speed", Loom::UniformType::Float, 1.0, "stone.png").Hash() != hash);
+		CHECK(Loom::UniformValues().Hash() == Loom::UniformValues().Hash());
+		CHECK(Loom::UniformValues().Hash() != hash);
+	};
+
+	TEST_CASE("a hash kept for its owner is found again only once the owner has changed, and is not known in between")
+	{
+		Loom::UniformValues slow;
+		slow.Set("u_speed", Loom::UniformType::Float, { 1.0 });
+
+		Loom::UniformValues fast;
+		fast.Set("u_speed", Loom::UniformType::Float, { 2.0 });
+
+		Loom::HashedValues kept;
+
+		CHECK_FALSE(kept.Known(0).has_value());
+		CHECK(kept.Of(slow, 0) == slow.Hash());
+		CHECK(kept.Known(0) == slow.Hash());
+		CHECK(kept.Of(fast, 0) == slow.Hash());
+		CHECK_FALSE(kept.Known(1).has_value());
+		CHECK(kept.Of(fast, 1) == fast.Hash());
+		CHECK(kept.Known(1) == fast.Hash());
+	};
+
 	#pragma endregion
 
 	#pragma region Settings in Files

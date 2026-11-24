@@ -200,6 +200,27 @@ namespace Loom
 		std::map<std::string, UniformValue> values;
 
 		bool operator==(const UniformValues&) const = default;
+
+		// The same for values that are equal, so a batch tells two apart by
+		// one number each. Only that is compared, so two that differ but hash
+		// alike, a chance in 2^64, would pass for each other.
+		uint64_t Hash() const;
+	};
+
+	// A Material's or a Mesh's values' hash, found again only once something
+	// of their owner has changed, since every pass asks for every mesh.
+	struct LOOM_API HashedValues
+	{
+		// changes is the owner's LoomObject::Changes.
+		uint64_t Of(const UniformValues& values, unsigned long long changes);
+
+		// The same without finding it again, for a thread that may not change
+		// the owner: none once the owner has changed since Of.
+		std::optional<uint64_t> Known(unsigned long long changes) const { return m_changes == changes ? std::optional<uint64_t>(m_hash) : std::nullopt; };
+
+	private:
+		uint64_t m_hash = 0;
+		std::optional<unsigned long long> m_changes;
 	};
 
 	// Hands each variable its value: a per-material one from material, a

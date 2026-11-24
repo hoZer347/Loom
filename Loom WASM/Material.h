@@ -69,9 +69,6 @@ namespace Loom
 
 		#pragma region Rendering
 
-		void OnRender() override
-		{ };
-
 		// Hands the material's values to its program: u_color, whether it is
 		// shadowed, how its textures are sampled, and the shader's variables,
 		// the per-instance ones from instance. With them goes u_time, Time's
@@ -108,6 +105,13 @@ namespace Loom
 
 		// The per-material variables' values.
 		Serial<UniformValues> variables;
+
+		// What they hash to, for a batch to tell materials apart by.
+		uint64_t VariablesHash() { return m_variablesHash.Of(*std::as_const(variables), Changes()); };
+
+		// The same, or none once the material has changed since VariablesHash
+		// was asked, for a thread that may not change it.
+		std::optional<uint64_t> KnownVariablesHash() const { return m_variablesHash.Known(Changes()); };
 
 		// Sets a per-material variable: material->Set<"u_tint">(glm::vec3(1.0f)).
 		// Held as its shader declares it, so 1 sets a float. Left be when the
@@ -199,6 +203,8 @@ namespace Loom
 
 		// Why the last edit to the shader file failed, shown until the next one.
 		std::string m_edit_error;
+
+		HashedValues m_variablesHash;
 
 		#pragma endregion
 	};

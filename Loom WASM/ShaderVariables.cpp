@@ -475,6 +475,53 @@ namespace Loom
 		values[name] = value;
 	};
 
+	uint64_t UniformValues::Hash() const
+	{
+		// 64 bit FNV-1a's.
+		constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ull;
+		constexpr uint64_t FNV_PRIME = 1099511628211ull;
+
+		// Past the last character of a name or a path, so "ab" then "c" does not hash as "a" then "bc".
+		constexpr uint64_t TEXT_END = 0xFF;
+
+		uint64_t hash = FNV_OFFSET_BASIS;
+
+		const auto mix = [&hash](uint64_t value) { hash = (hash ^ value) * FNV_PRIME; };
+
+		const auto mixText = [&mix](const std::string& text)
+		{
+			for (const char character : text)
+				mix((unsigned char)character);
+
+			mix(TEXT_END);
+		};
+
+		for (const auto& [name, value] : values)
+		{
+			mixText(name);
+			mix((uint64_t)value.type);
+
+			// Zero and minus zero are equal, so they hash as one.
+			for (const double component : value.components)
+				mix(std::bit_cast<uint64_t>(component == 0.0 ? 0.0 : component));
+
+			mixText(value.texture);
+		};
+
+		return hash;
+	};
+
+	uint64_t HashedValues::Of(const UniformValues& values, unsigned long long changes)
+	{
+		if (m_changes != changes)
+		{
+			m_hash = values.Hash();
+			m_changes = changes;
+		};
+
+		return m_hash;
+	};
+
 	std::string UniformValues::Write() const
 	{
 		std::string text;
