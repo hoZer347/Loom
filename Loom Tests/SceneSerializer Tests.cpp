@@ -98,6 +98,53 @@ namespace
 		};
 	};
 
+	// Attached by an Attacher's OnAttach, so its own attach is queued behind
+	// whatever the read queued before it.
+	struct Chained final : Loom::Component<Chained>
+	{
+		static inline int live = 0;
+		static inline int attached = 0;
+
+		Chained()
+		{
+			live++;
+		};
+
+		~Chained()
+		{
+			live--;
+		};
+
+		void OnAttach() override
+		{
+			attached++;
+		};
+
+		// So the work its attach queues writes to its GameObject.
+		void OnUpdate() override { };
+	};
+
+	struct Attacher final : Loom::Component<Attacher>
+	{
+		void OnAttach() override
+		{
+			m_gameObject->Attach<Chained>();
+		};
+	};
+
+	struct AttacherRegistered
+	{
+		AttacherRegistered()
+		{
+			Loom::ComponentRegistry::Register<Attacher>("Attacher");
+		};
+
+		~AttacherRegistered()
+		{
+			Loom::ComponentRegistry::Unregister("Attacher");
+		};
+	};
+
 	struct AttendingRegistered
 	{
 		AttendingRegistered()
@@ -770,6 +817,26 @@ TEST_SUITE("SceneSerializer")
 		// failure itself.
 		Pump();
 		Pump();
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a failed read runs what its components attach before freeing them")
+	{
+		AttacherRegistered registered;
+
+		Chained::live = 0;
+		Chained::attached = 0;
+
+		const std::string text =
+			"Broken(" + Loom::Guid::New().ToString() + "):\n"
+			"\tGameObject Root(" + Loom::Guid::New().ToString() + ")\n"
+			"\t\tComponent Attacher(" + Loom::Guid::New().ToString() + ")\n"
+			"oops\n";
+
+		const Loaded loaded(text);
+
+		CHECK(loaded.scene == nullptr);
+		CHECK(Chained::attached == 1);
+		CHECK(Chained::live == 0);
 	};
 
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a GameObject without a guid is refused")

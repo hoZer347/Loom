@@ -669,15 +669,20 @@ namespace Loom
 			return reason.empty();
 		};
 
-		// Queued work still points at what was built, so the scene is freed behind it.
+		// Queued work still points at what was built, and so does the work it
+		// queues, such as a component's OnAttach attaching another, so all of it
+		// runs out before the scene is freed, even when a busy lane defers it.
 		void Discard()
 		{
 			Engine::QueueTasks(held);
 
-			if (scene == nullptr)
-				return;
+			if (scene != nullptr)
+				Engine::QueueTask([gone = std::exchange(scene, nullptr)]()
+				{
+					Engine::DoTasks();
+					delete gone;
+				});
 
-			Engine::QueueTask([gone = std::exchange(scene, nullptr)]() { delete gone; });
 			Engine::DoTasks();
 		};
 	};
