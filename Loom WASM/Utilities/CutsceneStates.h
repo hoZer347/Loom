@@ -60,6 +60,7 @@ namespace Loom
 		void Skip();
 
 	private:
+		CutsceneCamera* m_rig = nullptr;
 		bool m_done = false;
 	};
 
@@ -164,5 +165,8 @@ namespace Loom
 		glm::vec3 Resolve(
 			const glm::vec3& waypoint,
 			const glm::vec3& start) const override;
+
+	private:
+		CutsceneCamera* m_rig = nullptr;
 	};
 };

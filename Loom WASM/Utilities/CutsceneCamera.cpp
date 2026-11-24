@@ -79,12 +79,6 @@ namespace Loom
 
 		Sync();
 
-		if (Camera* const camera = View())
-		{
-			camera->lookAtTarget = true;
-			camera->target = m_focalPoint;
-		};
-
 		m_taken = true;
 	};
 
@@ -104,8 +98,11 @@ namespace Loom
 	{
 		Take();
 
+		// A camera level with its focal point has no line down to it, so it rises to one.
 		if (m_offset.y > 0.0f)
 			m_offset *= height / m_offset.y;
+		else
+			m_offset.y = height;
 
 		Apply();
 	};
@@ -120,23 +117,31 @@ namespace Loom
 		return root->FindComponent<CutsceneCamera>();
 	};
 
-	// Where the camera is looking: its target when it aims at one, or where its view
-	// meets the ground, as Vanguards' rig found the map under it.
+	// Where the camera is looking: its target when it aims at one, or else where its
+	// view meets the ground, as Vanguards' rig found the map under it, and the camera
+	// turns to aim at that.
 	void CutsceneCamera::Sync()
 	{
 		const glm::mat4 world = m_gameObject->WorldMatrix();
 		const glm::vec3 eye = glm::vec3(world[3]);
-		const Camera* const camera = View();
+		const glm::vec3 forward = -glm::vec3(world[2]);
+		const bool meetsGround = std::abs(forward.y) > PARALLEL
+			&& eye.y / -forward.y > 0.0f;
+		const glm::vec3 ground = meetsGround
+			? eye + forward * (eye.y / -forward.y)
+			: glm::vec3(eye.x, 0.0f, eye.z);
+		Camera* const camera = View();
 
-		if (camera && camera->lookAtTarget)
-			m_focalPoint = camera->target;
+		if (camera == nullptr)
+			m_focalPoint = ground;
 		else
 		{
-			const glm::vec3 forward = -glm::vec3(world[2]);
+			if (!camera->lookAtTarget && meetsGround)
+				camera->target = ground;
 
-			m_focalPoint = std::abs(forward.y) > PARALLEL && eye.y / -forward.y > 0.0f
-				? eye + forward * (eye.y / -forward.y)
-				: glm::vec3(eye.x, 0.0f, eye.z);
+			// Aims ahead at the target's distance, so one off the view is not looked round at.
+			camera->SetLookAtTarget(true);
+			m_focalPoint = camera->target;
 		};
 
 		m_focalTarget = m_focalPoint;

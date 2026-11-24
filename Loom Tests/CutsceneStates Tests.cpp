@@ -204,6 +204,31 @@ TEST_SUITE("CutsceneStates")
 		CHECK(stage.camera->lookAtTarget);
 	};
 
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a level camera aims ahead of itself, and a zoom lifts it over that point")
+	{
+		Stage stage;
+		const glm::vec3 level{ 0.0f, 0.0f, 5.0f };
+		constexpr float height = 3.0f;
+
+		stage.camera->lookAtTarget = false;
+		stage.eye->transform.position = level;
+
+		stage.rig->Take();
+
+		CHECK(stage.camera->lookAtTarget);
+		CHECK(glm::length(stage.rig->FocalPoint() - level) > NEAR);
+		CHECK(stage.rig->FocalPoint().z < level.z);
+
+		std::shared_ptr<Loom::St_Cs_ZoomTo> zoom = std::make_shared<Loom::St_Cs_ZoomTo>();
+		zoom->targetHeight = height;
+		zoom->speed = QUICK;
+		stage.Play(zoom);
+		stage.RunOut(zoom.get());
+
+		CHECK(stage.machine->Current() != zoom.get());
+		CHECK(stage.eye->transform.position->y == doctest::Approx(stage.rig->FocalPoint().y + height));
+	};
+
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "the focal point eases to where it was sent rather than jumping")
 	{
 		Stage stage;
@@ -523,6 +548,21 @@ TEST_SUITE("CutsceneStates")
 
 		CHECK(stage.rig->FocalTarget().x == doctest::Approx(stage.first->transform.position->x));
 		CHECK(stage.rig->FocalTarget().y == doctest::Approx(ORIGIN.y));
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a skipped St_Cs_RelativePathTo sends the camera to where its walker ended")
+	{
+		Stage stage;
+		const glm::vec3 step{ 50.0f, 0.0f, 0.0f };
+
+		std::shared_ptr<Loom::St_Cs_RelativePathTo> path = std::make_shared<Loom::St_Cs_RelativePathTo>();
+		path->trackCamera = true;
+		path->Add(stage.first, { step }, 1.0f);
+		stage.Play(path);
+
+		stage.Press(Loom::Key::Space);
+
+		CHECK(Near(stage.rig->FocalTarget(), step));
 	};
 
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "St_Cs_RelativePathTo leaves the camera alone without trackCamera")

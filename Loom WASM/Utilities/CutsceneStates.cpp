@@ -7,7 +7,6 @@
 #include "GameObject.h"
 #include "Input.h"
 
-#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -106,9 +105,10 @@ namespace Loom
 	void St_Cs_ZoomTo::OnEnter(StateBase* lastState)
 	{
 		m_done = false;
+		m_rig = RigFor(camera, gameObject);
 
-		if (CutsceneCamera* const rig = RigFor(camera, gameObject))
-			rig->Take();
+		if (m_rig)
+			m_rig->Take();
 	};
 
 	void St_Cs_ZoomTo::OnUpdate()
@@ -123,9 +123,7 @@ namespace Loom
 			return;
 		};
 
-		CutsceneCamera* const rig = RigFor(camera, gameObject);
-
-		if (rig == nullptr)
+		if (m_rig == nullptr)
 		{
 			m_done = true;
 			Proceed();
@@ -134,16 +132,16 @@ namespace Loom
 		};
 
 		const float step = speed * Pace() * Time::DeltaTime();
-		const float height = rig->ZoomHeight();
+		const float height = m_rig->ZoomHeight();
 		const float toGo = targetHeight - height;
 
-		rig->SetZoomHeight(std::abs(toGo) <= step
+		m_rig->SetZoomHeight(std::abs(toGo) <= step
 			? targetHeight
 			: height + std::copysign(step, toGo));
 
-		if (std::abs(rig->ZoomHeight() - targetHeight) <= ZOOM_TOLERANCE)
+		if (std::abs(m_rig->ZoomHeight() - targetHeight) <= ZOOM_TOLERANCE)
 		{
-			rig->SetZoomHeight(targetHeight);
+			m_rig->SetZoomHeight(targetHeight);
 			m_done = true;
 			Proceed();
 		};
@@ -151,8 +149,8 @@ namespace Loom
 
 	void St_Cs_ZoomTo::Skip()
 	{
-		if (CutsceneCamera* const rig = RigFor(camera, gameObject))
-			rig->SetZoomHeight(targetHeight);
+		if (m_rig)
+			m_rig->SetZoomHeight(targetHeight);
 
 		m_done = true;
 		Proceed();
@@ -344,25 +342,27 @@ namespace Loom
 	{
 		CutscenePath::OnEnter(lastState);
 
-		if (!trackCamera)
-			return;
+		m_rig = trackCamera
+			? RigFor(camera, gameObject)
+			: nullptr;
 
-		if (CutsceneCamera* const rig = RigFor(camera, gameObject))
-			rig->Take();
+		if (m_rig)
+			m_rig->Take();
 	};
 
 	void St_Cs_RelativePathTo::OnUpdate()
 	{
+		// One that arrived or was skipped this frame is still followed to where it ended.
+		GameObject* const was = Leading();
+
 		CutscenePath::OnUpdate();
 
-		if (!trackCamera)
-			return;
+		GameObject* const leading = Leading()
+			? Leading()
+			: was;
 
-		CutsceneCamera* const rig = RigFor(camera, gameObject);
-		GameObject* const leading = Leading();
-
-		if (rig && leading)
-			rig->FocusOn(WorldPosition(*leading), true);
+		if (m_rig && leading)
+			m_rig->FocusOn(WorldPosition(*leading), true);
 	};
 
 	glm::vec3 St_Cs_RelativePathTo::Resolve(
