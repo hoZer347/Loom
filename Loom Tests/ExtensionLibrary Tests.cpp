@@ -187,6 +187,20 @@ TEST_SUITE("ExtensionLibrary")
 		CHECK(library.Count() == 0);
 	};
 
+	TEST_CASE("closing a library none was opened from stops nothing")
+	{
+		stopped = 0;
+
+		Loom::ExtensionLibrary library;
+
+		CHECK_FALSE(library.Admit({ RightAbi, StartQuietly, CountStop }, nullptr, { }).has_value());
+		CHECK_FALSE(library.Close(std::filesystem::temp_directory_path() / "Nope.dll"));
+		CHECK(library.Count() == 1);
+		CHECK(stopped == 0);
+
+		library.Unload();
+	};
+
 	TEST_CASE("a wrong ABI is refused without starting")
 	{
 		Loom::ExtensionLibrary library;

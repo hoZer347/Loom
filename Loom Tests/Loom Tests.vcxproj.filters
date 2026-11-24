@@ -122,6 +122,9 @@
     <ClCompile Include="ExtensionLibrary Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="Plugins Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="PanelTearOff Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

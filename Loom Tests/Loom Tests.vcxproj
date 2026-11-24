@@ -186,6 +186,7 @@
     <ClCompile Include="ScriptFolders Tests.cpp" />
     <ClCompile Include="EditorLayouts Tests.cpp" />
     <ClCompile Include="ExtensionLibrary Tests.cpp" />
+    <ClCompile Include="Plugins Tests.cpp" />
     <ClCompile Include="PanelTearOff Tests.cpp" />
     <ClCompile Include="ShaderEditor Tests.cpp" />
     <ClCompile Include="DialogueEditor Tests.cpp" />
