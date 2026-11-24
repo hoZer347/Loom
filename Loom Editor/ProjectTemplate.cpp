@@ -17,6 +17,8 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <string_view>
 #include <vector>
 
 
@@ -723,6 +725,39 @@ its function when pressed.
 			shown.erase(project);
 
 		return shown;
+	};
+
+	bool ProjectTemplate::IsBuildError(const std::string& line)
+	{
+		constexpr std::string_view compiler_errors[] = { ": error ", ": fatal error " };
+		constexpr std::string_view msbuild_error = "error MSB";
+
+		for (const std::string_view marker : compiler_errors)
+			if (line.find(marker) != std::string::npos)
+				return true;
+
+		for (size_t at = line.find(msbuild_error); at != std::string::npos; at = line.find(msbuild_error, at + 1))
+		{
+			size_t code = at + msbuild_error.size();
+
+			while (code < line.size() && std::isdigit((unsigned char)line[code]))
+				code++;
+
+			if (code > at + msbuild_error.size() && code < line.size() && line[code] == ':')
+				return true;
+		};
+
+		return false;
+	};
+
+	void ProjectTemplate::PrintBuildLine(const std::string& line)
+	{
+		const std::string shown = BuildLine(line);
+
+		if (shown.empty())
+			return;
+
+		(IsBuildError(shown) ? std::cerr : std::cout) << "  " << shown << std::endl;
 	};
 
 	std::string ProjectTemplate::BuildCommand(const std::string& msbuild, const std::string& project, const std::string& configuration, bool rebuild)

@@ -145,14 +145,8 @@ namespace Loom
 		m_worker = std::thread(
 			[command, extensions, build = m_current]()
 			{
-				const auto report = [](const std::string& line)
-				{
-					if (!line.empty())
-						std::cout << "  " << line << std::endl;
-				};
-
-				build->succeeded = HiddenProcess::Run(command, report) &&
-					(extensions.empty() || HiddenProcess::Run(extensions, report));
+				build->succeeded = HiddenProcess::Run(command, ProjectTemplate::PrintBuildLine) &&
+					(extensions.empty() || HiddenProcess::Run(extensions, ProjectTemplate::PrintBuildLine));
 				build->done = true;
 			});
 	};

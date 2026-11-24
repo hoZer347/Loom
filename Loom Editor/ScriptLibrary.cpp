@@ -218,11 +218,7 @@ namespace Loom
 			{
 				build->succeeded = HiddenProcess::Run(
 					command,
-					[](const std::string& line)
-					{
-						if (const std::string shown = ProjectTemplate::BuildLine(line); !shown.empty())
-							std::cout << "  " << shown << std::endl;
-					});
+					ProjectTemplate::PrintBuildLine);
 				build->done = true;
 			});
 

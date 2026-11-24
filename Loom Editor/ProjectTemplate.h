@@ -95,6 +95,14 @@ namespace Loom
 		// indent and the .vcxproj MSBuild ends it with.
 		static std::string BuildLine(const std::string& line);
 
+		// Whether a build line is a compiler or MSBuild error, not a warning
+		// or other output.
+		static bool IsBuildError(const std::string& line);
+
+		// Writes a build line as BuildLine shows it, errors to std::cerr and
+		// the rest to std::cout. Nothing for an empty line.
+		static void PrintBuildLine(const std::string& line);
+
 		// The command that builds a scripts project, showing only its errors
 		// and warnings. A project under the temporary folder builds quietly
 		// there too.
