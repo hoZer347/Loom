@@ -2,6 +2,7 @@
 
 #include "ExtensionRegistry.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -164,7 +165,10 @@ namespace Loom
 		const std::optional<std::string> refused = Admit({ abi, start, stop }, module, copy);
 
 		if (!refused)
+		{
+			m_loaded.back().source = library;
 			return;
+		};
 
 		std::cerr << "Skipped the extension " << name << ": " << *refused << std::endl;
 		CloseModule(module);
@@ -194,32 +198,57 @@ namespace Loom
 		return std::nullopt;
 	};
 
+	void ExtensionLibrary::Stop(const Loaded& loaded)
+	{
+		try
+		{
+			loaded.stop();
+		}
+		catch (const std::exception& error)
+		{
+			std::cerr << "An extension failed to stop: " << error.what() << std::endl;
+		};
+	};
+
+	void ExtensionLibrary::Free(const Loaded& loaded)
+	{
+		std::error_code code;
+
+		RemoveOwnedBy(loaded.module);
+
+		if (loaded.module != nullptr)
+			CloseModule(loaded.module);
+
+		std::filesystem::remove(loaded.copy, code);
+	};
+
 	void ExtensionLibrary::Unload()
 	{
 		for (const Loaded& loaded : m_loaded | std::views::reverse)
-		{
-			try
-			{
-				loaded.stop();
-			}
-			catch (const std::exception& error)
-			{
-				std::cerr << "An extension failed to stop: " << error.what() << std::endl;
-			};
-		};
-
-		std::error_code code;
+			Stop(loaded);
 
 		for (const Loaded& loaded : m_loaded)
-		{
-			RemoveOwnedBy(loaded.module);
-
-			if (loaded.module != nullptr)
-				CloseModule(loaded.module);
-
-			std::filesystem::remove(loaded.copy, code);
-		};
+			Free(loaded);
 
 		m_loaded.clear();
+	};
+
+	bool ExtensionLibrary::Close(const std::filesystem::path& library)
+	{
+		const std::filesystem::path wanted = library.lexically_normal();
+
+		const auto found = std::find_if(m_loaded.begin(), m_loaded.end(), [&wanted](const Loaded& loaded)
+		{
+			return !loaded.source.empty() && loaded.source.lexically_normal() == wanted;
+		});
+
+		if (found == m_loaded.end())
+			return false;
+
+		Stop(*found);
+		Free(*found);
+		m_loaded.erase(found);
+
+		return true;
 	};
 };

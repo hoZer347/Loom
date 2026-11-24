@@ -1,0 +1,12 @@
+[
+	{
+		"name": "Loom Map Editor",
+		"description": "Grid maps: terrain, heights, walls, pathing.",
+		"repository": "https://github.com/hoZer347/loom-map-editor.git"
+	},
+	{
+		"name": "Corrin Code",
+		"description": "Claude agents in the editor.",
+		"repository": "https://github.com/hoZer347/corrin-code.git"
+	}
+]

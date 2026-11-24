@@ -32,6 +32,10 @@ namespace Loom
 		// Stops every extension, removes their panels and menu items, and frees the libraries.
 		void Unload();
 
+		// Stops the extension opened from this library file and frees it, with the
+		// panels and menu items it added. False when none was opened from it.
+		bool Close(const std::filesystem::path& library);
+
 		size_t Count() const { return m_loaded.size(); };
 
 		// What a library exports.
@@ -52,7 +56,13 @@ namespace Loom
 			void* module = nullptr;
 			void (*stop)() = nullptr;
 			std::filesystem::path copy;
+
+			// The file Open was given, empty for one admitted directly.
+			std::filesystem::path source;
 		};
+
+		static void Stop(const Loaded& loaded);
+		static void Free(const Loaded& loaded);
 
 		std::vector<Loaded> m_loaded{ };
 	};
