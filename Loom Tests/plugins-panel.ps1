@@ -13,6 +13,8 @@
     repository must clone it under Sources, run its update-extension.ps1 and
     load what it installs, and removing that must delete the clone. Adding a
     library through Add must copy it into the extensions folder and load it.
+    Removing a plugin in the project must run its install.ps1 -Uninstall and
+    take its extension= line out.
     Throws naming what failed.
     A slot only: the user's Loom refuses, since its settings hold what they
     left open.
@@ -328,6 +330,18 @@ try
     Invoke-Ui "click `"$LibraryDialog`" `" ok `""
     Wait-For { Test-Path -LiteralPath (Join-Path $Extensions $GlobalDll) } 'library copied into the extensions folder'
     Wait-For { Test-Listed $GlobalPanel } 'added library loaded'
+
+    Open-Plugins
+    Click-Row $ProjectBox 0
+    Wait-For { Test-Path -LiteralPath $InstallMarker } 'project plugin installed again'
+    Wait-For { Test-Listed $ProjectPanel } 'project plugin loaded again'
+    Open-Plugins
+    Click-Row 'Remove' 0
+    Invoke-Ui "click `"$RemoveDialog`" `"Remove`""
+    Wait-For { -not (Test-Path -LiteralPath (Join-Path $Extensions "$ToolName.extension.json")) } 'project plugin''s manifest deleted'
+    Wait-For { -not (Test-Listed $ProjectPanel) } 'removed project plugin freed'
+    Assert-That ((Get-ProjectText) -notmatch 'extension=') 'Removing a project plugin left its extension= line.'
+    Assert-That (-not (Test-Path -LiteralPath $InstallMarker)) 'Removing a project plugin did not run its install.ps1 -Uninstall.'
 
     Assert-That ((Get-ConsoleText) -notmatch 'Plugins: ') 'The panel reported a failure.'
 

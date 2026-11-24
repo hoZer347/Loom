@@ -444,11 +444,19 @@ namespace Loom
 	void PluginsPanel::Remove(const Plugins::Plugin& plugin, const Callbacks& callbacks)
 	{
 		const std::filesystem::path user_folder = callbacks.userFolder();
+		const std::filesystem::path project_file = callbacks.projectFile();
+
+		const std::string uninstall = plugin.project && !plugin.source.empty() && !project_file.empty()
+			? Plugins::InstallCommand(plugin.source, project_file.parent_path(), true)
+			: std::string();
 
 		Enqueue({
 			"Removing " + plugin.name,
-			[plugin, user_folder](const Report& report)
+			[plugin, user_folder, uninstall](const Report& report)
 			{
+				if (!uninstall.empty() && !HiddenProcess::Run(uninstall, report))
+					return false;
+
 				std::string error;
 
 				if (Plugins::Remove(plugin, user_folder, &error))
