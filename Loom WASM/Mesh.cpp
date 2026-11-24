@@ -73,10 +73,24 @@ namespace Loom
 		constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ull;
 		constexpr uint64_t FNV_PRIME = 1099511628211ull;
 
+		// As many children as are worth walking on several threads.
+		constexpr size_t CROWD = 256;
+
+		// A crowd is cut finer than a piece a core, so a thread that falls
+		// behind leaves the others the pieces it has not started.
+		constexpr size_t PIECES_PER_CORE = 4;
+		constexpr size_t SMALLEST_PIECE = 16;
+
 		// FNV-1a, a 32 bit value at a time.
 		uint64_t Mixed(uint64_t hash, uint32_t value)
 		{
 			return (hash ^ value) * FNV_PRIME;
+		};
+
+		// Both halves of a 64 bit value.
+		uint64_t MixedWide(uint64_t hash, uint64_t value)
+		{
+			return Mixed(Mixed(hash, (uint32_t)value), (uint32_t)(value >> (sizeof(uint32_t) * CHAR_BIT)));
 		};
 
 		// u_seed from the guid, so a saved GameObject keeps its seed.
@@ -393,7 +407,7 @@ namespace Loom
 
 	Skin* Mesh::Bender()
 	{
-		const unsigned long long changes = GameObject::HierarchyChanges();
+		const unsigned long long changes = m_gameObject->ComponentChanges();
 
 		if (m_benderChanges != changes)
 		{
@@ -402,6 +416,41 @@ namespace Loom
 		};
 
 		return m_bender;
+	};
+
+	bool Mesh::Settled(const Renderer& renderer, uint64_t& materialValues, uint64_t& meshValues) const
+	{
+		const Material* const drawn = *material;
+
+		if (!drawn || !drawn->shader)
+			return false;
+
+		const unsigned long long changes = Changes();
+		const std::optional<uint64_t> ofMaterial = drawn->KnownVariablesHash();
+		const std::optional<uint64_t> ofMesh = m_variablesHash.Known(changes);
+
+		// What Add, Keep, Bender and Versions each look at, as they last left it.
+		if (!ofMaterial ||
+			!ofMesh ||
+			!m_indices.empty() ||
+			*m_draw_type != Static ||
+			m_kept == 0 ||
+			m_keeper != &renderer ||
+			m_handed.deformed ||
+			m_handed.skinned ||
+			!m_deformed.empty() ||
+			!m_deformedNormals.empty() ||
+			!m_joints.empty() ||
+			m_bender ||
+			m_benderChanges != m_gameObject->ComponentChanges() ||
+			m_versionsChanges != changes ||
+			!(m_handed.fields == m_versions))
+			return false;
+
+		materialValues = *ofMaterial;
+		meshValues = *ofMesh;
+
+		return true;
 	};
 
 	Skin* Mesh::GpuSkin()
@@ -434,6 +483,18 @@ namespace Loom
 
 			return false;
 		};
+
+		// What the rest comes to for a mesh no Skin bends, kept by this renderer with nothing changed since.
+		if (m_kept != 0 &&
+			m_keeper == &renderer &&
+			!m_handed.deformed &&
+			!m_handed.skinned &&
+			m_deformed.empty() &&
+			m_deformedNormals.empty() &&
+			m_joints.empty() &&
+			!Bender() &&
+			m_handed.fields == Versions())
+			return true;
 
 		constexpr size_t UV_COMPONENTS = 2;
 		constexpr size_t NORMAL_COMPONENTS = 3;
@@ -788,29 +849,169 @@ namespace Loom
 			mesh.m_handed.deformed)
 			return false;
 
-		const uint64_t key = Mixed(Mixed(mesh.m_geometry, program), *std::as_const(mesh.primitive_id));
-		const auto [first, last] = m_byKey.equal_range(key);
-		const bool mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
+		const uint64_t materialValues = (*std::as_const(mesh.material))->VariablesHash();
+		const uint64_t meshValues = mesh.m_variablesHash.Of(*std::as_const(mesh.variables), mesh.Changes());
 
-		for (auto found = first; found != last; ++found)
-			if (Alike(m_lots[found->second], mesh, program, mirrored))
-			{
-				Join(m_lots[found->second], mesh, world);
-				return true;
-			};
-
-		m_byKey.emplace(key, m_lots.size());
-		m_lots.push_back({ program, instanced, mirrored, &mesh, 0, {} });
-
-		if (!spare.empty())
-		{
-			m_lots.back().instances = std::move(spare.back());
-			spare.pop_back();
-		};
-
-		Join(m_lots.back(), mesh, world);
+		Join({ &mesh, program, instanced, materialValues, meshValues }, world, spare);
 
 		return true;
+	};
+
+	void MeshBatch::Join(const Joining& joining, const glm::mat4& world, std::vector<std::vector<float>>& spares)
+	{
+		const Mesh& mesh = *joining.mesh;
+		const uint64_t key = MixedWide(MixedWide(Mixed(Mixed(mesh.m_geometry, joining.program), *mesh.primitive_id), joining.materialValues), joining.meshValues);
+		const bool mirrored = glm::determinant(glm::mat3(world)) < 0.0f;
+
+		Join(LotFor(joining, mirrored, key, spares), mesh, world);
+	};
+
+	MeshBatch::Lot& MeshBatch::LotFor(const Joining& joining, bool mirrored, uint64_t key, std::vector<std::vector<float>>& spares)
+	{
+		const auto [first, last] = m_byKey.equal_range(key);
+
+		for (auto found = first; found != last; ++found)
+			if (Alike(m_lots[found->second], *joining.mesh, joining.program, mirrored, joining.materialValues, joining.meshValues))
+				return m_lots[found->second];
+
+		m_byKey.emplace(key, m_lots.size());
+		m_lots.push_back({ joining.program, joining.instanced, mirrored, joining.mesh, 0, joining.materialValues, joining.meshValues, key, {} });
+
+		if (!spares.empty())
+		{
+			m_lots.back().instances = std::move(spares.back());
+			spares.pop_back();
+		};
+
+		return m_lots.back();
+	};
+
+	std::vector<MeshBatch> MeshBatch::pieces;
+
+	void MeshBatch::Gather(GameObject& object, const glm::mat4& above, Pass pass, const Alone& alone)
+	{
+		if (object.IsDisabled() || object.IsHidden())
+			return;
+
+		const glm::mat4 world = object.WorldMatrix(above);
+
+		alone(object, world);
+
+		const std::vector<GameObject*>& children = object.GetChildren();
+		const Renderer* const renderer = Renderer::Get();
+
+		if (children.size() < CROWD || !renderer)
+		{
+			for (GameObject* child : children)
+				Gather(*child, world, pass, alone);
+
+			return;
+		};
+
+		const size_t grain = std::max(SMALLEST_PIECE, children.size() / (Jobs::Cores() * PIECES_PER_CORE));
+		const size_t count = Jobs::Chunks(children.size(), grain);
+		const bool sorted = pass == Seen && Mesh::transparent;
+
+		if (pieces.size() < count)
+			pieces.resize(count);
+
+		Jobs::For(
+			children.size(),
+			grain,
+			[&children, &world, pass, sorted, renderer](size_t piece, size_t begin, size_t end)
+			{
+				for (size_t child = begin; child < end; child++)
+					pieces[piece].GatherSettled(*children[child], world, pass, sorted, *renderer);
+			});
+
+		for (size_t piece = 0; piece < count; piece++)
+		{
+			Take(pieces[piece]);
+
+			for (const auto& [left, under] : pieces[piece].m_alone)
+				alone(*left, under);
+
+			pieces[piece].m_alone.clear();
+		};
+	};
+
+	void MeshBatch::GatherSettled(GameObject& object, const glm::mat4& above, Pass pass, bool sorted, const Renderer& renderer)
+	{
+		if (object.IsDisabled() || object.IsHidden())
+			return;
+
+		const glm::mat4 world = object.WorldMatrix(above);
+		const bool own = pass == Shadows ? !object.GetCasters().empty() : object.Draws();
+
+		if (own && !JoinSettled(object, world, pass, sorted, renderer))
+			m_alone.push_back({ &object, world });
+
+		for (GameObject* child : object.GetChildren())
+			GatherSettled(*child, world, pass, sorted, renderer);
+	};
+
+	bool MeshBatch::JoinSettled(const GameObject& object, const glm::mat4& world, Pass pass, bool sorted, const Renderer& renderer)
+	{
+		if (!(pass == Shadows ? object.CastsOnlyMeshes() : object.DrawsOnlyMeshes()))
+			return false;
+
+		m_found.clear();
+
+		for (Mesh* mesh : object.GetMeshes())
+		{
+			Joining joining{ mesh, 0, 0, 0, 0 };
+
+			if (!std::as_const(*mesh).Settled(renderer, joining.materialValues, joining.meshValues))
+				return false;
+
+			const Material& material = **std::as_const(mesh->material);
+			const Shader& shader = *material.shader;
+
+			if (pass == Shadows)
+			{
+				// As Light::DrawCasters leaves out.
+				if (!*material.shadows || !shader.shadow_id)
+					continue;
+
+				joining.program = shader.shadow_id;
+				joining.instanced = shader.shadow_instanced_id;
+			}
+			else
+			{
+				if (sorted && shader.settings.transparency)
+					return false;
+
+				joining.program = shader.id;
+				joining.instanced = shader.instanced_id;
+			};
+
+			if (!joining.instanced)
+				return false;
+
+			m_found.push_back(joining);
+		};
+
+		for (const Joining& joining : m_found)
+			Join(joining, world, m_spare);
+
+		return true;
+	};
+
+	void MeshBatch::Take(MeshBatch& piece)
+	{
+		for (Lot& taken : piece.m_lots)
+		{
+			Lot& lot = LotFor({ taken.first, taken.program, taken.instanced, taken.materialValues, taken.meshValues }, taken.mirrored, taken.key, spare);
+
+			lot.instances.insert(lot.instances.end(), taken.instances.begin(), taken.instances.end());
+			lot.count += taken.count;
+
+			taken.instances.clear();
+			piece.m_spare.push_back(std::move(taken.instances));
+		};
+
+		piece.m_lots.clear();
+		piece.m_byKey.clear();
 	};
 
 	void MeshBatch::Join(Lot& lot, const Mesh& mesh, const glm::mat4& world)
@@ -828,21 +1029,22 @@ namespace Loom
 		lot.count++;
 	};
 
-	bool MeshBatch::Alike(const Lot& lot, const Mesh& mesh, uint32_t program, bool mirrored)
+	bool MeshBatch::Alike(const Lot& lot, const Mesh& mesh, uint32_t program, bool mirrored, uint64_t materialValues, uint64_t meshValues)
 	{
 		const Mesh& first = *lot.first;
 		const Material& a = **first.material;
 		const Material& b = **mesh.material;
 
 		// All Material::Apply sets but the colour, which each instance has its own of, and the faces Mesh::Ready culls.
-		const bool materials = &a == &b || (*a.shadows == *b.shadows && *a.sampling == *b.sampling && *a.variables == *b.variables && *a.sides == *b.sides);
+		// The variables by their hashes, since comparing them value by value for every mesh costs more than drawing it.
+		const bool materials = &a == &b || (*a.shadows == *b.shadows && *a.sampling == *b.sampling && lot.materialValues == materialValues && *a.sides == *b.sides);
 
 		return lot.program == program &&
 			first.m_geometry == mesh.m_geometry &&
 			*first.primitive_id == *mesh.primitive_id &&
 			lot.mirrored == mirrored &&
 			materials &&
-			*first.variables == *mesh.variables;
+			lot.meshValues == meshValues;
 	};
 
 	void MeshBatch::Draw(const Ready& ready)

@@ -20,6 +20,9 @@
 
 namespace Loom
 {
+	struct Mesh;
+	struct Sprite;
+
 	#pragma region Override Traits
 
 	// Trait to detect if a method exists and matches a given signature
@@ -106,6 +109,7 @@ namespace Loom
 			// not a frame later.
 			m_components.emplace_back(component);
 			hierarchy_changes++;
+			m_componentChanges++;
 			Touch();
 
 			// What has to wait is the work that runs them: the update and render
@@ -126,10 +130,17 @@ namespace Loom
 					if constexpr (overrides_on_fixed_update<T>::value)
 						m_fixedUpdateables.emplace_back(component);
 
+					if constexpr (std::is_same_v<T, Mesh> || std::is_same_v<T, Sprite>)
+						m_casters.push_back({ component, std::is_same_v<T, Sprite> });
+
+					if constexpr (std::is_same_v<T, Mesh>)
+						m_meshes.push_back(component);
+
 					if constexpr (overrides_on_attach<T>::value)
 						component->OnAttach();
 
 					hierarchy_changes++;
+					m_componentChanges++;
 				});
 
 			return component;
@@ -193,6 +204,32 @@ namespace Loom
 		// Read-only views of the hierarchy, for tooling that draws it (the editor).
 		const std::vector<GameObject*>& GetChildren() const { return m_children; };
 		const std::vector<ComponentBase*>& GetComponents() const { return m_components; };
+
+		// A Mesh or a Sprite: what a Light draws into its shadow map.
+		struct Caster
+		{
+			ComponentBase* component;
+			bool sprite;
+		};
+
+		// Its casters in the order they were attached, listed as they attach
+		// so the shadow pass does not look through every component for them.
+		const std::vector<Caster>& GetCasters() const { return m_casters; };
+
+		// Its Meshes in the order they were attached.
+		const std::vector<Mesh*>& GetMeshes() const { return m_meshes; };
+
+		// Whether a pass has anything of its own components to draw.
+		bool Draws() const { return m_threadID != Unprocessed && !m_renderables.empty(); };
+
+		// Whether all it draws, or all that casts a shadow, are its Meshes, so
+		// a pass that can batch those has no other component of it to run.
+		bool DrawsOnlyMeshes() const { return m_renderables.size() == m_meshes.size(); };
+		bool CastsOnlyMeshes() const { return m_casters.size() == m_meshes.size(); };
+
+		// Counts every component attached to or detached from this object, so
+		// a cache of one of them looks again only when its own object changed.
+		unsigned long long ComponentChanges() const { return m_componentChanges; };
 		GameObject* GetParent() const { return parent; };
 
 		// Where it is among its parent's children, or their count when it is
@@ -322,6 +359,9 @@ namespace Loom
 		std::vector<ComponentBase*> m_renderables{ };
 		std::vector<ComponentBase*> m_physicsables{ };
 		std::vector<ComponentBase*> m_fixedUpdateables{ };
+		std::vector<Caster> m_casters{ };
+		std::vector<Mesh*> m_meshes{ };
+		unsigned long long m_componentChanges = 0;
 
 		#pragma endregion
 
@@ -335,19 +375,46 @@ namespace Loom
 
 		#pragma region Processing
 
+		// The objects under one that hold components of one kind, or are
+		// above one that does, in the order a walk meets them, each with where
+		// those under it end. Found again only once the hierarchy has changed,
+		// so a frame's walk passes over every object with nothing to run, and
+		// still steps over all that a disabled one holds.
+		struct Walk
+		{
+			typedef std::vector<ComponentBase*> GameObject::* Kind;
+
+			struct Met
+			{
+				GameObject* object;
+				size_t end;
+			};
+
+			const std::vector<Met>& Under(GameObject& root, Kind kind);
+
+		private:
+			// Adds object and what it holds, and answers whether any of it
+			// had components of the kind.
+			static bool Find(GameObject& object, Kind kind, std::vector<Met>& met);
+
+			std::vector<Met> m_met{ };
+			const GameObject* m_root = nullptr;
+			Kind m_kind = nullptr;
+			unsigned long long m_changes = 0;
+		};
+
 		// Adds the OnUpdate of this object and those under it to byLane, at
 		// the lane each one's thread ID falls to among lanes, 0 for the caller.
-		void Gather(std::vector<std::vector<ComponentBase*>>& byLane, size_t lanes);
+		void Gather(std::vector<std::vector<ComponentBase*>>& byLane, size_t lanes, Walk& walk);
 
 		// Adds the OnFixedUpdate of this object and those under it to updates.
-		void GatherFixedUpdates(std::vector<ComponentBase*>& updates);
+		void GatherFixedUpdates(std::vector<ComponentBase*>& updates, Walk& walk);
 
-		void Render();
+		// Calls OnRender on its own components, drawn under world.
+		void RenderOwn(const glm::mat4& world);
 
-		// Under a parent whose world matrix is above.
-		void Render(const glm::mat4& above);
-
-		void Physics();
+		// Calls OnPhysics on its components and those of the objects under it.
+		void Physics(Walk& walk);
 
 		#pragma endregion
 

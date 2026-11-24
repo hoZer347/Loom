@@ -131,6 +131,11 @@ namespace Loom
 		// A scene's own, as an OnFixedUpdate may step another.
 		std::vector<ComponentBase*> fixedUpdates{ };
 
+		// Which of its objects each frame's walks have anything to run for.
+		GameObject::Walk updateWalk;
+		GameObject::Walk fixedUpdateWalk;
+		GameObject::Walk physicsWalk;
+
 		int thread_id;
 
 		// Before root, so they outlive the colliders root deletes on the spot.

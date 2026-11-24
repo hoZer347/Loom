@@ -14,11 +14,13 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace Loom
 {
 	enum class CullFace;
+	struct GameObject;
 	struct Material;
 	struct MeshBatch;
 	struct Renderer;
@@ -230,9 +232,15 @@ namespace Loom
 		// no skinned twin for its program or its shadow program.
 		Skin* GpuSkin();
 
-		// The Skin on its GameObject, looked for again only once some
-		// GameObject's components have changed, since every pass asks.
+		// The Skin on its GameObject, looked for again only once that object's
+		// components have changed, since every pass asks.
 		Skin* Bender();
+
+		// Whether a batch can take it as it stands, with nothing of it to find
+		// again or hand the renderer first: MeshBatch::Add would take it and
+		// change nothing. Gives what its material's variables and its own hash
+		// to. Changes nothing itself, so any thread may ask while none writes.
+		bool Settled(const Renderer& renderer, uint64_t& materialValues, uint64_t& meshValues) const;
 
 		Skin* m_bender = nullptr;
 		std::optional<unsigned long long> m_benderChanges;
@@ -276,6 +284,8 @@ namespace Loom
 
 		FieldVersions m_versions;
 		std::optional<unsigned long long> m_versionsChanges;
+
+		HashedValues m_variablesHash;
 
 		// What the renderer was last handed, by the versions of the fields it
 		// was made from, whether the Skin bent them and into which pose, and
@@ -342,6 +352,29 @@ namespace Loom
 		// Draws what joined and empties the batch.
 		void Draw(const Ready& ready);
 
+		// What a walk gathers for.
+		enum Pass
+		{
+			// What the camera sees, by each shader's own programs.
+			Seen,
+
+			// What casts a shadow, by each shader's shadow programs.
+			Shadows
+		};
+
+		// Draws an object's own components under world as the pass does one
+		// at a time, joining the batch those that can. On the calling thread.
+		typedef std::function<void(GameObject& object, const glm::mat4& world)> Alone;
+
+		// Walks the object, under a parent whose world matrix is above, and
+		// all beneath it, but for the disabled and hidden and what is under
+		// those, handing each to alone, parents before children. A crowd of
+		// children is walked in pieces on Jobs' threads at once, where each
+		// object whose meshes are all settled joins straight away and only
+		// the rest are handed to alone, once the pieces are done and in their
+		// order, so every frame draws in the same order.
+		void Gather(GameObject& object, const glm::mat4& above, Pass pass, const Alone& alone);
+
 	private:
 		// Meshes drawn together: alone with program, or as instances with
 		// instanced. Mirrored when their world matrices turn their winding over.
@@ -355,15 +388,51 @@ namespace Loom
 			Mesh* first;
 			size_t count;
 
+			// What its material's variables and its own hash to.
+			uint64_t materialValues;
+			uint64_t meshValues;
+
+			// What it is found by in m_byKey.
+			uint64_t key;
+
 			// Each one's model matrix, colour and seed.
 			std::vector<float> instances;
 		};
 
-		// Whether the mesh, mirrored or not, can be drawn as one of the lot.
-		static bool Alike(const Lot& lot, const Mesh& mesh, uint32_t program, bool mirrored);
+		// Whether the mesh, mirrored or not, whose material's and own variables
+		// hash to these, can be drawn as one of the lot.
+		static bool Alike(const Lot& lot, const Mesh& mesh, uint32_t program, bool mirrored, uint64_t materialValues, uint64_t meshValues);
 
 		// Adds the mesh under world to the lot's instances.
 		static void Join(Lot& lot, const Mesh& mesh, const glm::mat4& world);
+
+		// A mesh on its way into a lot, with what Alike tells lots apart by.
+		struct Joining
+		{
+			Mesh* mesh;
+			uint32_t program;
+			uint32_t instanced;
+			uint64_t materialValues;
+			uint64_t meshValues;
+		};
+
+		// Adds the mesh under world to the lot it is alike, or to a new one
+		// whose instances come from spares.
+		void Join(const Joining& joining, const glm::mat4& world, std::vector<std::vector<float>>& spares);
+
+		// The lot the mesh is alike, or a new one found by key.
+		Lot& LotFor(const Joining& joining, bool mirrored, uint64_t key, std::vector<std::vector<float>>& spares);
+
+		// As a piece: walks the object and all beneath it as Gather does, on
+		// any thread. sorted, a transparent mesh is left for the pass to sort.
+		void GatherSettled(GameObject& object, const glm::mat4& above, Pass pass, bool sorted, const Renderer& renderer);
+
+		// As a piece: whether the object's own meshes are all there is of it
+		// for the pass and all settled, and so joined.
+		bool JoinSettled(const GameObject& object, const glm::mat4& world, Pass pass, bool sorted, const Renderer& renderer);
+
+		// Moves what a piece gathered into the batch's own lots, emptying it.
+		void Take(MeshBatch& piece);
 
 		// In the order their first meshes joined.
 		std::vector<Lot> m_lots;
@@ -375,6 +444,19 @@ namespace Loom
 		// fill rather than grow their own from nothing. Every batch shares
 		// them, since a pass makes a batch of its own each frame.
 		static std::vector<std::vector<float>> spare;
+
+		// The batches the pieces of a crowd fill, one a piece, kept from walk
+		// to walk for what they have grown to. Each takes its lots' instances
+		// from its own m_spare, since the pieces fill at once.
+		static std::vector<MeshBatch> pieces;
+
+		std::vector<std::vector<float>> m_spare;
+
+		// As a piece: the objects left for Alone, each with its world matrix.
+		std::vector<std::pair<GameObject*, glm::mat4>> m_alone;
+
+		// As a piece: an object's meshes while they are all found to be settled.
+		std::vector<Joining> m_found;
 	};
 
 	#pragma endregion

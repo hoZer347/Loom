@@ -14,7 +14,6 @@
 #include <cctype>
 #include <cstring>
 #include <initializer_list>
-#include <typeinfo>
 #include <utility>
 
 
@@ -280,7 +279,11 @@ vec3 LoomLight(vec3 normal)
 			MeshBatch batch;
 
 			for (GameObject* root : roots)
-				DrawCasters(*root, root->GetParent() ? root->GetParent()->WorldMatrix() : glm::mat4(1.0f), batch);
+				batch.Gather(
+					*root,
+					root->GetParent() ? root->GetParent()->WorldMatrix() : glm::mat4(1.0f),
+					MeshBatch::Shadows,
+					[this, &batch](GameObject& object, const glm::mat4& world) { DrawCasters(object, world, batch); });
 
 			batch.Draw([this](Mesh& mesh, uint32_t program) { ReadyCaster(mesh, program); });
 
@@ -332,18 +335,12 @@ vec3 LoomLight(vec3 normal)
 		renderer.SetUniform(program, "u_lightViewProjection", m_view_projection);
 	};
 
-	void Light::DrawCasters(GameObject& gameObject, const glm::mat4& above, MeshBatch& batch) const
+	void Light::DrawCasters(GameObject& gameObject, const glm::mat4& world, MeshBatch& batch) const
 	{
-		if (gameObject.IsDisabled() || gameObject.IsHidden())
-			return;
-
-		const glm::mat4 world = gameObject.WorldMatrix(above);
-
-		// By type name, as GetComponent matches, since a script library's Mesh has its own type info.
-		for (ComponentBase* component : gameObject.GetComponents())
-			if (strcmp(component->GetTypeName(), typeid(Mesh).name()) == 0)
+		for (const GameObject::Caster& caster : gameObject.GetCasters())
+			if (!caster.sprite)
 			{
-				Mesh* mesh = (Mesh*)component;
+				Mesh* mesh = (Mesh*)caster.component;
 
 				if (!mesh->IsDrawable() || !mesh->material->shadows)
 					continue;
@@ -357,14 +354,11 @@ vec3 LoomLight(vec3 normal)
 				ReadyCaster(*mesh, program);
 				mesh->Draw(program, world);
 			}
-			else if (strcmp(component->GetTypeName(), typeid(Sprite).name()) == 0)
+			else
 			{
 				Renderer::Get()->SetCullFace(CullFace::None);
-				((Sprite*)component)->DrawShadow(m_view_projection);
+				((Sprite*)caster.component)->DrawShadow(m_view_projection);
 			};
-
-		for (GameObject* child : gameObject.GetChildren())
-			DrawCasters(*child, world, batch);
 	};
 
 	#pragma endregion

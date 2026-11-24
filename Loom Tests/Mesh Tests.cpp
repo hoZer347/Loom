@@ -8,6 +8,7 @@
 #include "SceneSerializer.h"
 #include "Shaders.h"
 #include "Skin.h"
+#include "Sprite.h"
 
 #include <algorithm>
 #include <bit>
@@ -396,6 +397,27 @@ TEST_SUITE("Mesh")
 			CHECK(renderer.drawn == std::vector<uint32_t>{ id, id });
 		};
 
+		SUBCASE("variables equal in the material of each, as instances, apart once one changes and together once the other has too")
+		{
+			materials[0]->variables = faster;
+			materials[1]->variables = faster;
+			scene.Render();
+
+			CHECK(renderer.drawn == std::vector<uint32_t>{ instanced, instanced });
+
+			renderer.drawn.clear();
+			materials[1]->variables = Loom::UniformValues();
+			scene.Render();
+
+			CHECK(renderer.drawn == std::vector<uint32_t>{ id, id });
+
+			renderer.drawn.clear();
+			materials[0]->variables = Loom::UniformValues();
+			scene.Render();
+
+			CHECK(renderer.drawn == std::vector<uint32_t>{ instanced, instanced });
+		};
+
 		SUBCASE("a Skin bending each")
 		{
 			for (Loom::GameObject* holder : holders)
@@ -420,6 +442,106 @@ TEST_SUITE("Mesh")
 
 			CHECK(renderer.drawn == std::vector<uint32_t>{ id, id });
 		};
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a crowd under one object is drawn as one at a time would be: those alike as instances in their order, the odd one alone, the disabled and hidden not at all")
+	{
+		constexpr int CROWD = 600;
+		constexpr int ODD = 100;
+		constexpr int DISABLED = 200;
+		constexpr int HIDDEN = 300;
+		constexpr int PARENT = 400;
+
+		RecordingRenderer renderer;
+
+		std::istringstream source(
+			"// ===VERTEX===\nuniform mat4 u_model;\nuniform vec3 u_color;\nvoid main() { }\n"
+			"// ===FRAGMENT===\nuniform vec3 u_color;\nvoid main() { }\n");
+		Loom::Shader shader("crowd", source);
+
+		REQUIRE(shader.instanced_id != 0);
+
+		Loom::Scene scene("crowd");
+		Pump();
+
+		const std::vector<float> triangle(9, 1.0f);
+		const std::vector<float> other(9, 2.0f);
+
+		const auto add = [&shader](Loom::GameObject& holder, const std::vector<float>& vertices, int colour)
+		{
+			Loom::Material* material = holder.Attach<Loom::Material>();
+			material->shader = &shader;
+			material->color = glm::vec3((float)colour, 0.0f, 0.0f);
+
+			holder.Attach<Loom::Mesh>(Loom::Mesh::Triangles)->m_vertices = vertices;
+		};
+
+		std::vector<Loom::GameObject*> holders;
+		std::vector<glm::vec3> expected;
+
+		for (int member = 0; member < CROWD; member++)
+		{
+			holders.push_back(scene.AddChild("Member"));
+			add(*holders.back(), member == ODD ? other : triangle, member);
+
+			if (member != ODD && member != DISABLED && member != HIDDEN)
+				expected.push_back(glm::vec3((float)member, 0.0f, 0.0f));
+
+			if (member == PARENT)
+				expected.push_back(glm::vec3((float)CROWD, 0.0f, 0.0f));
+		};
+
+		Pump();
+
+		add(*holders[PARENT]->AddChild("Under"), triangle, CROWD);
+		holders[DISABLED]->SetDisabled(true);
+		holders[HIDDEN]->SetHidden(true);
+		Pump();
+
+		for (int frame = 0; frame < 2; frame++)
+		{
+			renderer.drawn.clear();
+			renderer.instanceCounts.clear();
+			renderer.instanceColors.clear();
+
+			scene.Render();
+
+			CHECK(renderer.instanceCounts == std::vector<size_t>{ expected.size() });
+			CHECK(renderer.instanceColors == expected);
+			CHECK(renderer.drawn.size() == expected.size() + 1);
+			CHECK(std::count(renderer.drawn.begin(), renderer.drawn.end(), shader.id) == 1);
+		};
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "an object lists its meshes and what casts its shadows as they attach, and forgets one that is detached")
+	{
+		Loom::Scene scene("listed");
+		Pump();
+
+		Loom::GameObject* holder = scene.AddChild("Holder");
+		Pump();
+
+		Loom::Mesh* mesh = holder->Attach<Loom::Mesh>(Loom::Mesh::Triangles);
+		Loom::Sprite* sprite = holder->Attach<Loom::Sprite>();
+		Pump();
+
+		CHECK(holder->GetMeshes() == std::vector<Loom::Mesh*>{ mesh });
+		REQUIRE(holder->GetCasters().size() == 2);
+		CHECK(holder->GetCasters()[0].component == mesh);
+		CHECK_FALSE(holder->GetCasters()[0].sprite);
+		CHECK(holder->GetCasters()[1].component == sprite);
+		CHECK(holder->GetCasters()[1].sprite);
+		CHECK_FALSE(holder->CastsOnlyMeshes());
+
+		const unsigned long long changes = holder->ComponentChanges();
+
+		holder->DetachComponent(mesh);
+		Pump();
+
+		CHECK(holder->GetMeshes().empty());
+		REQUIRE(holder->GetCasters().size() == 1);
+		CHECK(holder->GetCasters()[0].component == sprite);
+		CHECK(holder->ComponentChanges() > changes);
 	};
 
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a mesh is drawn where every parent above it puts it, as an instance or alone, as they move and as it changes parent")

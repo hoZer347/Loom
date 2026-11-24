@@ -149,7 +149,7 @@ namespace Loom
 			LOOM_STAGE("GameObject::Gather");
 
 			for (Scene* scene : scenes)
-				scene->root.Gather(s_updates, Jobs::Cores());
+				scene->root.Gather(s_updates, Jobs::Cores(), scene->updateWalk);
 		};
 
 		for (size_t number = 1; number < s_updates.size(); number++)
@@ -223,7 +223,11 @@ namespace Loom
 
 		{
 			LOOM_STAGE("GameObject::Render");
-			root.Render();
+			batch.Gather(
+				root,
+				root.GetParent() ? root.GetParent()->WorldMatrix() : glm::mat4(1.0f),
+				MeshBatch::Seen,
+				[](GameObject& object, const glm::mat4& world) { object.RenderOwn(world); });
 		};
 
 		Mesh::transparent = nullptr;
@@ -307,7 +311,7 @@ namespace Loom
 			LOOM_STAGE("Scene::FixedUpdate");
 
 			fixedUpdates.clear();
-			root.GatherFixedUpdates(fixedUpdates);
+			root.GatherFixedUpdates(fixedUpdates, fixedUpdateWalk);
 
 			Run(fixedUpdates, &ComponentBase::OnFixedUpdate, "OnFixedUpdate");
 		};
@@ -322,7 +326,7 @@ namespace Loom
 
 		{
 			LOOM_STAGE("GameObject::Physics");
-			root.Physics();
+			root.Physics(physicsWalk);
 		};
 
 		{

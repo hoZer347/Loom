@@ -145,9 +145,9 @@ namespace Loom
 		bool Allocate();
 		void Release();
 
-		// Draws what casts a shadow under a parent whose world matrix is above,
-		// or adds it to the batch to be drawn with others alike.
-		void DrawCasters(GameObject& gameObject, const glm::mat4& above, MeshBatch& batch) const;
+		// Draws what of the object's own casts a shadow, under world, or adds
+		// it to the batch to be drawn with others alike.
+		void DrawCasters(GameObject& gameObject, const glm::mat4& world, MeshBatch& batch) const;
 
 		// Readies a program to draw a mesh as seen from the light.
 		void ReadyCaster(Mesh& mesh, uint32_t program) const;

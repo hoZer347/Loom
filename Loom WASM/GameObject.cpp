@@ -43,6 +43,9 @@ namespace Loom
 
 	GameObject::~GameObject()
 	{
+		// However it went, no walk kept from before it did still holds it.
+		hierarchy_changes++;
+
 		Task task =
 			[children = std::move(m_children), components = std::move(m_components)]()
 			{
@@ -86,10 +89,14 @@ namespace Loom
 							component),
 						list->end());
 
+				std::erase_if(m_casters, [component](const Caster& caster) { return caster.component == component; });
+				std::erase_if(m_meshes, [component](const Mesh* mesh) { return (const void*)mesh == (const void*)component; });
+
 				component->OnDetach();
 
 				delete component;
 				hierarchy_changes++;
+				m_componentChanges++;
 				Touch();
 			});
 	};
@@ -270,75 +277,125 @@ namespace Loom
 			SetThreadID(parent->m_threadID);
 	};
 
-	void GameObject::Gather(std::vector<std::vector<ComponentBase*>>& byLane, size_t lanes)
+	bool GameObject::Walk::Find(GameObject& object, Kind kind, std::vector<Met>& met)
 	{
-		if (m_disabled)
-			return;
+		const size_t at = met.size();
+		bool any = !(object.*kind).empty();
 
-		if (m_threadID > Unprocessed && !m_updateables.empty())
+		met.push_back({ &object, 0 });
+
+		for (GameObject* child : object.m_children)
+			any |= Find(*child, kind, met);
+
+		if (any)
+			met[at].end = met.size();
+		else
+			met.resize(at);
+
+		return any;
+	};
+
+	const std::vector<GameObject::Walk::Met>& GameObject::Walk::Under(GameObject& root, Kind kind)
+	{
+		const unsigned long long changes = HierarchyChanges();
+
+		if (m_root != &root || m_kind != kind || m_changes != changes)
 		{
-			const size_t lane = m_threadID == 0 ? 0 : ((size_t)m_threadID - 1) % lanes + 1;
+			m_met.clear();
+			Find(root, kind, m_met);
+
+			m_root = &root;
+			m_kind = kind;
+			m_changes = changes;
+		};
+
+		return m_met;
+	};
+
+	void GameObject::Gather(std::vector<std::vector<ComponentBase*>>& byLane, size_t lanes, Walk& walk)
+	{
+		const std::vector<Walk::Met>& met = walk.Under(*this, &GameObject::m_updateables);
+
+		for (size_t at = 0; at < met.size();)
+		{
+			GameObject& object = *met[at].object;
+
+			if (object.m_disabled)
+			{
+				at = met[at].end;
+				continue;
+			};
+
+			at++;
+
+			if (object.m_threadID <= Unprocessed || object.m_updateables.empty())
+				continue;
+
+			const size_t lane = object.m_threadID == 0 ? 0 : ((size_t)object.m_threadID - 1) % lanes + 1;
 
 			if (lane >= byLane.size())
 				byLane.resize(lane + 1);
 
 			std::vector<ComponentBase*>& updates = byLane[lane];
-			updates.insert(updates.end(), m_updateables.begin(), m_updateables.end());
+			updates.insert(updates.end(), object.m_updateables.begin(), object.m_updateables.end());
 		};
-
-		for (GameObject* child : m_children)
-			child->Gather(byLane, lanes);
 	};
 
-	void GameObject::GatherFixedUpdates(std::vector<ComponentBase*>& updates)
+	void GameObject::GatherFixedUpdates(std::vector<ComponentBase*>& updates, Walk& walk)
 	{
-		if (m_disabled)
-			return;
+		const std::vector<Walk::Met>& met = walk.Under(*this, &GameObject::m_fixedUpdateables);
 
-		if (m_threadID > Unprocessed)
-			updates.insert(updates.end(), m_fixedUpdateables.begin(), m_fixedUpdateables.end());
-
-		for (GameObject* child : m_children)
-			child->GatherFixedUpdates(updates);
-	};
-
-	void GameObject::Render()
-	{
-		Render(parent ? parent->WorldMatrix() : glm::mat4(1.0f));
-	};
-
-	void GameObject::Render(const glm::mat4& above)
-	{
-		if (m_disabled || m_hidden)
-			return;
-
-		const glm::mat4 world = WorldMatrix(above);
-
-		if (m_threadID != Unprocessed && !m_renderables.empty())
+		for (size_t at = 0; at < met.size();)
 		{
-			s_drawn = this;
-			s_drawnWorld = &world;
+			GameObject& object = *met[at].object;
 
-			for (auto& renderable : m_renderables)
-				renderable->OnRender();
+			if (object.m_disabled)
+			{
+				at = met[at].end;
+				continue;
+			};
 
-			s_drawn = nullptr;
-			s_drawnWorld = nullptr;
+			at++;
+
+			if (object.m_threadID > Unprocessed)
+				updates.insert(updates.end(), object.m_fixedUpdateables.begin(), object.m_fixedUpdateables.end());
 		};
-
-		for (auto& child : m_children)
-			child->Render(world);
 	};
 
-	void GameObject::Physics()
+	void GameObject::RenderOwn(const glm::mat4& world)
 	{
-		if (m_disabled)
+		if (!Draws())
 			return;
 
-		for (auto& physicsable : m_physicsables)
-			physicsable->OnPhysics();
-		for (auto& child : m_children)
-			child->Physics();
+		s_drawn = this;
+		s_drawnWorld = &world;
+
+		for (auto& renderable : m_renderables)
+			renderable->OnRender();
+
+		s_drawn = nullptr;
+		s_drawnWorld = nullptr;
+	};
+
+	void GameObject::Physics(Walk& walk)
+	{
+		const std::vector<Walk::Met>& met = walk.Under(*this, &GameObject::m_physicsables);
+
+		for (size_t at = 0; at < met.size();)
+		{
+			GameObject& object = *met[at].object;
+
+			if (object.m_disabled)
+			{
+				at = met[at].end;
+				continue;
+			};
+
+			at++;
+
+			for (ComponentBase* physicsable : object.m_physicsables)
+				physicsable->OnPhysics();
+		};
 	};
 
 	#pragma endregion

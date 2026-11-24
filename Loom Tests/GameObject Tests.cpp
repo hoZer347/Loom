@@ -1109,4 +1109,195 @@ TEST_SUITE("GameObject")
 	};
 
 	#pragma endregion
+
+	#pragma region Walks Kept Between Frames
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a frame after the hierarchy changed reaches what was attached, added and moved, and nothing detached or destroyed")
+	{
+		Loom::Scene scene("kept walk");
+		Pump();
+
+		Loom::GameObject* parent = scene.AddChild("Parent");
+		Loom::GameObject* empty = scene.AddChild("Empty");
+		Pump();
+
+		Probe<>* first = parent->Attach<Probe<>>();
+		Pump();
+
+		const auto frame = [&scene]()
+		{
+			scene.Update();
+			scene.Physics();
+		};
+
+		const auto ran = [](const auto& probe, size_t frames)
+		{
+			return probe.Count("update") == frames && probe.Count("fixed") == frames && probe.Count("physics") == frames;
+		};
+
+		frame();
+
+		REQUIRE(ran(*first, 1));
+
+		SUBCASE("a component attached to an object that had none")
+		{
+			Probe<>* late = empty->Attach<Probe<>>();
+			Pump();
+			frame();
+
+			CHECK(ran(*late, 1));
+			CHECK(ran(*first, 2));
+		};
+
+		SUBCASE("a child added under an object that had nothing")
+		{
+			Loom::GameObject* child = empty->AddChild("Child");
+			Pump();
+
+			Probe<>* late = child->Attach<Probe<>>();
+			Pump();
+			frame();
+
+			CHECK(ran(*late, 1));
+			CHECK(ran(*first, 2));
+		};
+
+		SUBCASE("an object moved under a disabled one, and out again")
+		{
+			empty->SetDisabled(true);
+			parent->SetParent(empty);
+			Pump();
+			frame();
+
+			CHECK(ran(*first, 1));
+
+			parent->SetParent(&scene.GetRoot());
+			Pump();
+			frame();
+
+			CHECK(ran(*first, 2));
+		};
+
+		SUBCASE("a component detached")
+		{
+			Probe<(char)81>* other = parent->Attach<Probe<(char)81>>();
+			Pump();
+			frame();
+
+			parent->DetachComponent(first);
+			Pump();
+			frame();
+
+			CHECK(ran(*other, 2));
+			CHECK(parent->GetComponents().size() == 1);
+		};
+
+		SUBCASE("an object destroyed, with one under it")
+		{
+			Probe<>* kept = empty->Attach<Probe<>>();
+			Loom::GameObject* under = parent->AddChild("Under");
+			Pump();
+
+			under->Attach<Probe<>>();
+			Pump();
+			frame();
+
+			parent->Destroy();
+			Pump();
+			frame();
+
+			CHECK(ran(*kept, 2));
+			CHECK(scene.GetRoot().GetChildren().size() == 1);
+		};
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "an object disabled between frames, with nothing else changed, is left out at once and back in once it is not, and one left unprocessed keeps only its physics")
+	{
+		Loom::Scene scene("kept walk switched");
+		Pump();
+
+		Loom::GameObject* parent = scene.AddChild("Parent");
+		Pump();
+
+		Loom::GameObject* child = parent->AddChild("Child");
+		Pump();
+
+		Probe<>* onParent = parent->Attach<Probe<>>();
+		Probe<>* onChild = child->Attach<Probe<>>();
+		Pump();
+
+		const auto frame = [&scene]()
+		{
+			scene.Update();
+			scene.Physics();
+		};
+
+		const auto ran = [](const Probe<>& probe, size_t frames)
+		{
+			return probe.Count("update") == frames && probe.Count("fixed") == frames && probe.Count("physics") == frames;
+		};
+
+		frame();
+
+		REQUIRE(ran(*onParent, 1));
+		REQUIRE(ran(*onChild, 1));
+
+		parent->SetDisabled(true);
+		frame();
+
+		CHECK(ran(*onParent, 1));
+		CHECK(ran(*onChild, 1));
+
+		parent->SetDisabled(false);
+		frame();
+
+		CHECK(ran(*onParent, 2));
+		CHECK(ran(*onChild, 2));
+
+		child->SetInheritThreadID(false);
+		parent->SetThreadID(Loom::GameObject::Unprocessed);
+		frame();
+
+		CHECK(onParent->Count("update") == 2);
+		CHECK(onParent->Count("fixed") == 2);
+		CHECK(onParent->Count("physics") == 3);
+		CHECK(ran(*onChild, 3));
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "the fixed updates of a step run down the hierarchy, each object before those under it, whichever was attached first")
+	{
+		struct Namer final : Loom::Component<Namer>
+		{
+			void OnFixedUpdate() override { order->push_back(m_gameObject->GetName()); };
+
+			std::vector<std::string>* order = nullptr;
+		};
+
+		Loom::Scene scene("kept walk order");
+		Pump();
+
+		Loom::GameObject* first = scene.AddChild("First");
+		Loom::GameObject* second = scene.AddChild("Second");
+		Pump();
+
+		Loom::GameObject* under = first->AddChild("Under");
+		Pump();
+
+		std::vector<std::string> order;
+
+		for (Loom::GameObject* object : { second, under, first })
+			object->Attach<Namer>()->order = &order;
+
+		Pump();
+
+		for (int step = 0; step < 2; step++)
+		{
+			order.clear();
+			scene.Physics();
+
+			CHECK(order == std::vector<std::string>{ "First", "Under", "Second" });
+		};
+	};
+
+	#pragma endregion
 };
