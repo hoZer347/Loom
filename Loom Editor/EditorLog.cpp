@@ -122,15 +122,30 @@ namespace Loom
 			link.length = at + 1 - link.start;
 		};
 
-		// A drive letter, its colon and a separator at, not part of a longer word.
-		bool StartsAbsolutePath(const std::string& text, size_t at)
+		// The size of the root an absolute path starts with at, a drive letter and its colon or a lone slash, or 0 for none.
+		size_t AbsoluteRoot(const std::string& text, size_t at)
 		{
-			return
-				at + 2 < text.size() &&
+			constexpr size_t drive_root = 2;
+			constexpr size_t slash_root = 1;
+			constexpr std::string_view opens_slash_path = "\"'(<[=";
+
+			const bool drive =
+				at + drive_root < text.size() &&
 				std::isalpha((unsigned char)text[at]) &&
 				text[at + 1] == ':' &&
-				IsSeparator(text[at + 2]) &&
+				IsSeparator(text[at + drive_root]) &&
 				(at == 0 || !std::isalnum((unsigned char)text[at - 1]));
+
+			if (drive)
+				return drive_root;
+
+			const bool slash =
+				text[at] == '/' &&
+				(at == 0
+					|| std::isspace((unsigned char)text[at - 1])
+					|| opens_slash_path.find(text[at - 1]) != std::string_view::npos);
+
+			return slash ? slash_root : 0;
 		};
 
 		bool Covered(const EditorLog::Line& line, size_t at)
@@ -148,10 +163,12 @@ namespace Loom
 
 			for (size_t at = 0; at < text.size(); at++)
 			{
-				if (!StartsAbsolutePath(text, at) || Covered(line, at))
+				const size_t root = AbsoluteRoot(text, at);
+
+				if (root == 0 || Covered(line, at))
 					continue;
 
-				size_t run = at + 2;
+				size_t run = at + root;
 
 				while (run < text.size() && !EndsPath(text[run]))
 					run++;
