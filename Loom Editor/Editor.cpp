@@ -2541,6 +2541,13 @@ namespace Loom
 			SetCurrentLayout("");
 		};
 
+		// Not before the panel's first frame, whose dock would pick its saved tab over it.
+		if (!m_focusPanel.empty() && ImGui::FindWindowByName(m_focusPanel.c_str()))
+		{
+			ImGui::SetWindowFocus(m_focusPanel.c_str());
+			m_focusPanel.clear();
+		};
+
 		if (m_showProject)		DrawProject();
 		if (m_showHierarchy)	DrawHierarchy();
 		if (m_showInspector)	DrawInspector();
@@ -2829,7 +2836,8 @@ namespace Loom
 		if (ImGui::BeginMenu("Window"))
 		{
 			for (const Panel& panel : Panels())
-				ImGui::MenuItem(panel.title, nullptr, panel.shown);
+					if (ImGui::MenuItem(panel.title, nullptr, panel.shown) && *panel.shown)
+					m_focusPanel = panel.title;
 
 			ImGui::Separator();
 			ImGui::MenuItem("ImGui Demo", nullptr, &m_showImGuiDemo);

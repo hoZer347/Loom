@@ -1610,6 +1610,9 @@ namespace Loom
 		bool m_showPlugins = false;
 		bool m_focusBuildSettings = false;
 
+		// The panel the Window menu just opened, brought to the front once it exists.
+		std::string m_focusPanel;
+
 #ifndef LOOM_FINAL
 		// Whether this frame drew the stages, so the profiler records them,
 		// and only then.
