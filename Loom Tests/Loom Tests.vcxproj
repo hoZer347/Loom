@@ -192,6 +192,7 @@
     <ClCompile Include="DialogueEditor Tests.cpp" />
     <ClCompile Include="Cutscenes Tests.cpp" />
     <ClCompile Include="RichText Tests.cpp" />
+    <ClCompile Include="CutsceneStates Tests.cpp" />
     <ClCompile Include="DialogueManager Tests.cpp" />
     <ClCompile Include="RenderingObjects Tests.cpp" />
     <ClCompile Include="Shapes Tests.cpp" />

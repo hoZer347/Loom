@@ -176,6 +176,12 @@
     <ClCompile Include="Utilities\DialogueManager.cpp">
       <Filter>Utilities\Dialogue Manager</Filter>
     </ClCompile>
+    <ClCompile Include="Utilities\CutsceneCamera.cpp">
+      <Filter>Utilities\Cutscenes</Filter>
+    </ClCompile>
+    <ClCompile Include="Utilities\CutsceneStates.cpp">
+      <Filter>Utilities\Cutscenes</Filter>
+    </ClCompile>
     <ClCompile Include="Utilities\DialogueStates.cpp">
       <Filter>Utilities\Dialogue Manager</Filter>
     </ClCompile>
@@ -270,6 +276,9 @@
     </Filter>
     <Filter Include="Utilities\Dialogue Manager">
       <UniqueIdentifier>{e1743970-c75d-45ea-8232-b59ddc3a78c4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Utilities\Cutscenes">
+      <UniqueIdentifier>{fc8f87c4-50b2-49f8-8aee-6c8b1f64e662}</UniqueIdentifier>
     </Filter>
     <Filter Include="Utilities\Sprite Manager">
       <UniqueIdentifier>{49b40d3b-34d0-417d-9be7-23f7ee4d7bd9}</UniqueIdentifier>
@@ -494,6 +503,12 @@
     </ClInclude>
     <ClInclude Include="Utilities\DialogueManager.h">
       <Filter>Utilities\Dialogue Manager</Filter>
+    </ClInclude>
+    <ClInclude Include="Utilities\CutsceneCamera.h">
+      <Filter>Utilities\Cutscenes</Filter>
+    </ClInclude>
+    <ClInclude Include="Utilities\CutsceneStates.h">
+      <Filter>Utilities\Cutscenes</Filter>
     </ClInclude>
     <ClInclude Include="Utilities\DialogueStates.h">
       <Filter>Utilities\Dialogue Manager</Filter>

@@ -26,7 +26,12 @@
 ///	                       onTextChanged, the line is written into the UiText under the
 ///	                       manager.
 ///
-///	  Sprites              SpriteSheetScanner reads a raw RGBA buffer. SpriteManager is a
+///	  Cutscenes            St_Cs_ states from Vanguards: FocusOn pans, ZoomTo zooms,
+///	                       PathTo and RelativePathTo walk objects along waypoints. They
+///	                       drive the CutsceneCamera rig on a Camera, which eases its focal
+///	                       point after them. Tab doubles their pace, Space or Escape skips.
+///
+///	  SpritesSpriteSheetScanner reads a raw RGBA buffer. SpriteManager is a
 ///	                       Component drawing the shared unit quad through Flipbook.shader
 ///	                       and carrying its own position instead of its GameObject's transform.
 ///
@@ -42,6 +47,8 @@
 #include "AttributeTriggers.h"
 #include "AxisGui.h"
 #include "CustomState.h"
+#include "CutsceneCamera.h"
+#include "CutsceneStates.h"
 #include "DialogueArgs.h"
 #include "DialogueBinding.h"
 #include "DialogueInput.h"

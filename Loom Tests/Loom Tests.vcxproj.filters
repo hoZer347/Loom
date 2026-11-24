@@ -236,6 +236,9 @@
     <ClCompile Include="DialogueArgs Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="CutsceneStates Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="DialogueManager Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

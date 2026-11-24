@@ -215,6 +215,8 @@
     <ClCompile Include="Utilities\DialogueBinding.cpp" />
     <ClCompile Include="Utilities\DialogueInput.cpp" />
     <ClCompile Include="Utilities\DialogueManager.cpp" />
+    <ClCompile Include="Utilities\CutsceneCamera.cpp" />
+    <ClCompile Include="Utilities\CutsceneStates.cpp" />
     <ClCompile Include="Utilities\DialogueStates.cpp" />
     <ClCompile Include="Utilities\SpriteManager.cpp" />
     <ClCompile Include="Utilities\SpriteSheetScanner.cpp" />
@@ -296,6 +298,8 @@
     <ClInclude Include="Utilities\DialogueBinding.h" />
     <ClInclude Include="Utilities\DialogueInput.h" />
     <ClInclude Include="Utilities\DialogueManager.h" />
+    <ClInclude Include="Utilities\CutsceneCamera.h" />
+    <ClInclude Include="Utilities\CutsceneStates.h" />
     <ClInclude Include="Utilities\DialogueStates.h" />
     <ClInclude Include="Utilities\Duration.h" />
     <ClInclude Include="Utilities\Gait.h" />
