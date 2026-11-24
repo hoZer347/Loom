@@ -3,6 +3,9 @@
 // The editor runs on Windows and Linux, but the web test build compiles this too.
 #ifndef __EMSCRIPTEN__
 
+#include "Test Support.h"
+
+#include "EditorLog.h"
 #include "ProjectTemplate.h"
 
 #include <filesystem>
@@ -12,6 +15,7 @@
 #include <sstream>
 #include <string>
 #include <utility>
+#include <vector>
 
 
 #pragma region Helpers
@@ -558,6 +562,41 @@ TEST_SUITE("ProjectTemplate")
 		CHECK(Loom::ProjectTemplate::BuildLine("   ").empty());
 	};
 
+	TEST_CASE("a build's errors are told from its warnings and other lines")
+	{
+		CHECK(Loom::ProjectTemplate::IsBuildError("C:\\Loom\\Loom WASM\\Loom.h(1,1): error C1083: Cannot open source file: 'Loom.h'"));
+		CHECK(Loom::ProjectTemplate::IsBuildError("C:\\Games\\Raycasts\\Scripts\\Laser.hpp(111,1): fatal error C1004: unexpected end-of-file found"));
+		CHECK(Loom::ProjectTemplate::IsBuildError("LINK : fatal error LNK1104: cannot open file 'Loom Editor.lib'"));
+		CHECK(Loom::ProjectTemplate::IsBuildError("C:\\Program Files\\MSBuild\\Microsoft.Cpp.targets(10,5): error MSB3073: The command exited with code 1."));
+		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("C:\\Games\\Raycasts\\Scripts\\Laser.hpp(12): warning C4100: 'x': unreferenced parameter"));
+		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("Laser.hpp"));
+		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("Scripts: no errors in Errors.hpp"));
+	};
+
+	TEST_CASE("a build's error lines reach the console as errors, and its warnings do not")
+	{
+		const LoomTests::Captured out(std::cout);
+		const LoomTests::Captured err(std::cerr);
+
+		Loom::EditorLog::Get().Install();
+		Loom::EditorLog::Get().Clear();
+
+		Loom::ProjectTemplate::PrintBuildLine("  C:\\Loom\\Loom WASM\\Loom.h(1,1): error C1083: Cannot open source file [C:\\Games\\Cutscene\\Scripts\\CutsceneScripts.vcxproj]");
+		Loom::ProjectTemplate::PrintBuildLine("  C:\\Games\\Cutscene\\Scripts\\Director.hpp(12): warning C4100: 'x': unreferenced parameter");
+		Loom::ProjectTemplate::PrintBuildLine("   ");
+
+		std::vector<Loom::EditorLog::Line> lines;
+		Loom::EditorLog::Get().ForEach([&](size_t, const Loom::EditorLog::Line& line) { lines.push_back(line); });
+
+		Loom::EditorLog::Get().Clear();
+		Loom::EditorLog::Get().Uninstall();
+
+		REQUIRE(lines.size() == 2);
+		CHECK(lines[0].text == "  C:\\Loom\\Loom WASM\\Loom.h(1,1): error C1083: Cannot open source file");
+		CHECK(lines[0].is_error);
+		CHECK_FALSE(lines[1].is_error);
+	};
+
 #ifdef _WIN32
 	TEST_CASE("a scripts build names its project and configuration, and keeps quiet about building in the temporary folder")
 	{
@@ -617,6 +656,32 @@ TEST_SUITE("ProjectTemplate")
 			CHECK(group.find("<LinkTimeCodeGenerationObjectFile />") != std::string::npos);
 			CHECK(group.find("UseFastLinkTimeCodeGeneration") == std::string::npos);
 		}
+	};
+
+	TEST_CASE("a demo's scripts project finds the engine from wherever it is copied in the engine's tree")
+	{
+		const std::filesystem::path demos = std::filesystem::path(Loom::ProjectTemplate::EngineRoot()) / "Demo Sources";
+		const std::string found_above = "<LoomRoot>$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'Loom.sln'))\\</LoomRoot>";
+		size_t checked = 0;
+
+		for (const auto& demo : std::filesystem::directory_iterator(demos))
+		{
+			const std::filesystem::path scripts = demo.path() / "Scripts" / (demo.path().filename().string() + "Scripts.vcxproj");
+
+			if (!std::filesystem::is_regular_file(scripts))
+				continue;
+
+			CAPTURE(scripts.string());
+
+			const std::string vcxproj = ReadAll(scripts);
+
+			CHECK(vcxproj.find(found_above) != std::string::npos);
+			CHECK(vcxproj.find("$(MSBuildThisFileDirectory)..\\..\\") == std::string::npos);
+			CHECK(vcxproj.find("<ClCompile Include=\"$(LoomRoot)Loom WASM\\Loom.h\">") != std::string::npos);
+			checked++;
+		}
+
+		CHECK(checked > 0);
 	};
 
 	#pragma endregion
