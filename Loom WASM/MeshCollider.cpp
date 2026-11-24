@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 
 
@@ -17,8 +18,10 @@ namespace Loom
 		// At most this many triangles are tested one by one rather than split.
 		constexpr uint32_t LEAF_TRIANGLES = 4;
 
-		// Median splits keep depth near log2 of the triangles, far below this.
-		constexpr size_t MOST_DEPTH = 64;
+		// A branch leaves at most three more waiting than it took, and halving
+		// twice a branch keeps depth near log4 of the triangles, so those
+		// waiting stay far below this.
+		constexpr size_t MOST_PENDING = 64;
 
 		constexpr uint32_t BOX_CORNERS = 8;
 
@@ -68,12 +71,11 @@ namespace Loom
 
 	Bounds MeshCollider::BoundsIn(const glm::mat4& world) const
 	{
-		if (m_nodes.empty())
+		if (m_branches.empty())
 			return Around(glm::vec3(world[3]));
 
-		const Bounds& local = m_nodes[0].bounds;
-		const glm::vec3 middle = glm::vec3(world * glm::vec4(local.Center(), 1.0f));
-		const glm::vec3 half = local.Extents();
+		const glm::vec3 middle = glm::vec3(world * glm::vec4(m_bounds.Center(), 1.0f));
+		const glm::vec3 half = m_bounds.Extents();
 
 		glm::vec3 reach(0.0f);
 
@@ -85,7 +87,7 @@ namespace Loom
 
 	bool MeshCollider::Intersect(const glm::mat4& world, const Ray& ray, float maxDistance, RaycastHit& hit) const
 	{
-		if (m_nodes.empty() || glm::determinant(glm::mat3(world)) == 0.0f)
+		if (m_branches.empty() || glm::determinant(glm::mat3(world)) == 0.0f)
 			return false;
 
 		const glm::mat4 toLocal = glm::inverse(world);
@@ -99,7 +101,7 @@ namespace Loom
 
 		float nearest = maxDistance;
 		glm::vec3 normal(0.0f);
-		const bool found = Nearest(m_triangles, [this](uint32_t node) -> const Bounds& { return m_nodes[node].bounds; }, local, nearest, normal);
+		const bool found = Nearest(m_triangles, m_boxes, local, nearest, normal);
 
 		if (!found)
 			return false;
@@ -128,55 +130,71 @@ namespace Loom
 			for (uint32_t corner = 0; corner < CORNERS; corner++)
 				m_posed[i].corners[corner] = glm::vec3(world * glm::vec4(m_triangles[i].corners[corner], 1.0f));
 
-		// Children follow their branch, so from the back each node's are boxed first.
-		m_posedBounds.resize(m_nodes.size());
+		// Children follow their branch, so from the back each branch's are boxed first.
+		m_posedBoxes.resize(m_branches.size());
 
-		for (size_t i = m_nodes.size(); i-- > 0; )
+		for (size_t i = m_branches.size(); i-- > 0; )
 		{
-			const Node& node = m_nodes[i];
+			const Branch& branch = m_branches[i];
 
-			if (node.count == 0)
+			for (uint32_t child = 0; child < branch.used; child++)
 			{
-				m_posedBounds[i] = m_posedBounds[i + 1].Union(m_posedBounds[node.second]);
-				continue;
+				if (branch.counts[child] != 0)
+				{
+					m_posedBoxes[i].Set(child, Box(m_posed, branch.children[child], branch.counts[child]));
+					continue;
+				};
+
+				const uint32_t below = branch.children[child];
+				Bounds bounds = m_posedBoxes[below].At(0);
+
+				for (uint32_t other = 1; other < m_branches[below].used; other++)
+					bounds = bounds.Union(m_posedBoxes[below].At(other));
+
+				m_posedBoxes[i].Set(child, bounds);
 			};
-
-			Bounds bounds = Around(m_posed[node.first].corners[0]);
-
-			for (uint32_t t = node.first; t < node.first + node.count; t++)
-				for (const glm::vec3& corner : m_posed[t].corners)
-					bounds = bounds.Union(Around(corner));
-
-			m_posedBounds[i] = bounds;
 		};
 	};
 
 	void MeshCollider::TrianglesNear(const Bounds& near, std::vector<glm::vec3>& corners) const
 	{
-		if (m_posedBounds.empty())
+		if (m_posedBoxes.empty())
 			return;
 
-		std::array<uint32_t, MOST_DEPTH> pending;
+		struct Child
+		{
+			uint32_t branch;
+			uint32_t child;
+		};
+
+		std::array<Child, MOST_PENDING> pending;
 		size_t count = 0;
-		pending[count++] = 0;
+
+		// Last child first, so they come back off in the triangles' order.
+		const auto enter =
+			[this, &near, &pending, &count](uint32_t index)
+			{
+				for (uint32_t child = m_branches[index].used; child-- > 0; )
+					if (m_posedBoxes[index].At(child).Overlaps(near))
+						pending[count++] = { index, child };
+			};
+
+		enter(0);
 
 		while (count > 0)
 		{
-			const uint32_t index = pending[--count];
-			const Node& node = m_nodes[index];
+			const Child next = pending[--count];
+			const Branch& branch = m_branches[next.branch];
+			const uint32_t first = branch.children[next.child];
 
-			if (!m_posedBounds[index].Overlaps(near))
-				continue;
-
-			if (node.count == 0)
+			if (branch.counts[next.child] == 0)
 			{
-				pending[count++] = node.second;
-				pending[count++] = index + 1;
+				enter(first);
 				continue;
 			};
 
 			// Only those whose own boxes reach near, since a shape test costs far more.
-			for (uint32_t i = node.first; i < node.first + node.count; i++)
+			for (uint32_t i = first; i < first + branch.counts[next.child]; i++)
 			{
 				const glm::vec3* posed = m_posed[i].corners;
 
@@ -191,7 +209,7 @@ namespace Loom
 		float nearest = maxDistance;
 		glm::vec3 normal(0.0f);
 
-		if (m_posedBounds.empty() || !Nearest(m_posed, [this](uint32_t node) -> const Bounds& { return m_posedBounds[node]; }, ray, nearest, normal))
+		if (m_posedBoxes.empty() || !Nearest(m_posed, m_posedBoxes, ray, nearest, normal))
 			return false;
 
 		const float length = glm::length(normal);
@@ -215,10 +233,22 @@ namespace Loom
 		return (corners[0] + corners[1] + corners[2]) / (float)CORNERS;
 	};
 
+	Bounds MeshCollider::Box(const std::vector<Triangle>& triangles, uint32_t first, uint32_t count)
+	{
+		Bounds bounds = Around(triangles[first].corners[0]);
+
+		for (uint32_t i = first; i < first + count; i++)
+			for (const glm::vec3& corner : triangles[i].corners)
+				bounds = bounds.Union(Around(corner));
+
+		return bounds;
+	};
+
 	void MeshCollider::Rebuild() const
 	{
 		m_triangles.clear();
-		m_nodes.clear();
+		m_branches.clear();
+		m_boxes.clear();
 
 		const size_t vertices = m_source.size() / COMPONENTS;
 
@@ -271,36 +301,20 @@ namespace Loom
 			break;
 		};
 
-		if (!m_triangles.empty())
-			Build(0, (uint32_t)m_triangles.size());
+		if (m_triangles.empty())
+			return;
+
+		m_bounds = Box(m_triangles, 0, (uint32_t)m_triangles.size());
+		Build(0, (uint32_t)m_triangles.size());
 	};
 
-	void MeshCollider::Build(uint32_t first, uint32_t count) const
+	uint32_t MeshCollider::Halve(uint32_t first, uint32_t count) const
 	{
-		const uint32_t node = (uint32_t)m_nodes.size();
-		m_nodes.emplace_back();
-
-		Bounds bounds = Around(m_triangles[first].corners[0]);
 		Bounds centres = Around(m_triangles[first].Centre());
 
 		for (uint32_t i = first; i < first + count; i++)
-		{
-			for (const glm::vec3& corner : m_triangles[i].corners)
-				bounds = bounds.Union(Around(corner));
-
 			centres = centres.Union(Around(m_triangles[i].Centre()));
-		};
 
-		m_nodes[node].bounds = bounds;
-
-		if (count <= LEAF_TRIANGLES)
-		{
-			m_nodes[node].first = first;
-			m_nodes[node].count = count;
-			return;
-		};
-
-		// Halved along whichever way the triangles' centres spread the most.
 		const glm::vec3 spread = centres.max - centres.min;
 		const int axis = spread.x > spread.y
 			? (spread.x > spread.z ? 0 : 2)
@@ -314,40 +328,118 @@ namespace Loom
 			m_triangles.begin() + first + count,
 			[axis](const Triangle& a, const Triangle& b) { return a.Centre()[axis] < b.Centre()[axis]; });
 
-		Build(first, half);
-		m_nodes[node].second = (uint32_t)m_nodes.size();
-		Build(first + half, count - half);
+		return half;
 	};
 
-	template<typename BoxOf>
-	bool MeshCollider::Nearest(const std::vector<Triangle>& triangles, const BoxOf& boxOf, const Ray& ray, float& nearest, glm::vec3& normal) const
+	uint32_t MeshCollider::Build(uint32_t first, uint32_t count) const
+	{
+		struct Run
+		{
+			uint32_t first;
+			uint32_t count;
+		};
+
+		std::array<Run, BoundsQuad::BOXES> runs;
+		uint32_t used = 0;
+
+		// Halved, and each half too big for a leaf halved again.
+		if (count <= LEAF_TRIANGLES)
+			runs[used++] = { first, count };
+		else
+		{
+			const uint32_t half = Halve(first, count);
+
+			for (const Run& side : { Run{ first, half }, Run{ first + half, count - half } })
+			{
+				if (side.count <= LEAF_TRIANGLES)
+				{
+					runs[used++] = side;
+					continue;
+				};
+
+				const uint32_t quarter = Halve(side.first, side.count);
+
+				runs[used++] = { side.first, quarter };
+				runs[used++] = { side.first + quarter, side.count - quarter };
+			};
+		};
+
+		const uint32_t index = (uint32_t)m_branches.size();
+		m_branches.emplace_back();
+		m_boxes.emplace_back();
+		m_branches[index].used = used;
+
+		// Building below moves the branches, so this one is found again each time.
+		for (uint32_t child = 0; child < used; child++)
+		{
+			const Run& run = runs[child];
+			const bool leaf = run.count <= LEAF_TRIANGLES;
+			const uint32_t at = leaf ? run.first : Build(run.first, run.count);
+
+			m_boxes[index].Set(child, Box(m_triangles, run.first, run.count));
+			m_branches[index].children[child] = at;
+			m_branches[index].counts[child] = leaf ? (uint8_t)run.count : 0;
+		};
+
+		return index;
+	};
+
+	bool MeshCollider::Nearest(const std::vector<Triangle>& triangles, const std::vector<BoundsQuad>& boxes, const Ray& ray, float& nearest, glm::vec3& normal) const
 	{
 		bool found = false;
+		const RaySlabs slabs(ray);
 
-		std::array<uint32_t, MOST_DEPTH> pending;
+		struct Child
+		{
+			uint32_t branch;
+			uint32_t child;
+			float entry;
+		};
+
+		std::array<Child, MOST_PENDING> pending;
 		size_t count = 0;
-		pending[count++] = 0;
+
+		// Last child first, so they come back off in the triangles' order.
+		// Only those entered are gone through, since which those are cannot
+		// be guessed and a wrong guess costs more than the test.
+		const auto enter =
+			[this, &boxes, &slabs, &nearest, &pending, &count](uint32_t index)
+			{
+				float entries[BoundsQuad::BOXES];
+				uint32_t entered = (uint32_t)slabs.Entries(boxes[index], nearest, entries) & ((1u << m_branches[index].used) - 1);
+
+				while (entered != 0)
+				{
+					const uint32_t child = (uint32_t)std::bit_width(entered) - 1;
+
+					pending[count++] = { index, child, entries[child] };
+					entered ^= 1u << child;
+				};
+			};
+
+		enter(0);
 
 		while (count > 0)
 		{
-			const uint32_t index = pending[--count];
-			const Node& node = m_nodes[index];
+			const Child next = pending[--count];
 
-			float entry, exit;
-			int axis;
-
-			if (!boxOf(index).IntersectRay(ray, entry, exit, axis) || exit < 0.0f || entry > nearest)
+			if (next.entry > nearest)
 				continue;
 
-			if (node.count == 0)
+			const Branch& branch = m_branches[next.branch];
+			const uint32_t first = branch.children[next.child];
+
+			if (branch.counts[next.child] == 0)
 			{
-				pending[count++] = node.second;
-				pending[count++] = index + 1;
+				enter(first);
 				continue;
 			};
 
 			// Moller and Trumbore's test, in their names, from either side.
-			for (uint32_t i = node.first; i < node.first + node.count; i++)
+			// All of it is worked out before any of it is tried, for the same
+			// reason. A triangle edge on to the ray divides by nothing, and
+			// what that leaves passes none of these.
+			for (uint32_t i = first; i < first + branch.counts[next.child]; i++)
 			{
 				const glm::vec3* corners = triangles[i].corners;
 				const glm::vec3 edge1 = corners[1] - corners[0];
@@ -356,24 +448,17 @@ namespace Loom
 				const glm::vec3 p = glm::cross(ray.direction, edge2);
 				const float determinant = glm::dot(edge1, p);
 
-				if (determinant == 0.0f)
-					continue;
-
 				const glm::vec3 offset = ray.origin - corners[0];
-				const float u = glm::dot(offset, p) / determinant;
-
-				if (u < 0.0f || u > 1.0f)
-					continue;
-
 				const glm::vec3 q = glm::cross(offset, edge1);
+
+				const float u = glm::dot(offset, p) / determinant;
 				const float v = glm::dot(ray.direction, q) / determinant;
-
-				if (v < 0.0f || u + v > 1.0f)
-					continue;
-
 				const float distance = glm::dot(edge2, q) / determinant;
 
-				if (distance < 0.0f || distance > nearest)
+				const bool inside = (u >= 0.0f) & (v >= 0.0f) & (u + v <= 1.0f);
+				const bool reached = (distance >= 0.0f) & (distance <= nearest);
+
+				if (!(inside & reached))
 					continue;
 
 				nearest = distance;

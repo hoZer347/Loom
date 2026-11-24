@@ -67,11 +67,16 @@ namespace Loom
 		// distance on a hit.
 		virtual bool Intersect(const glm::mat4& world, const Ray& ray, float maxDistance, RaycastHit& hit) const = 0;
 
+		// Intersect where the last sync found it, for a shape that keeps
+		// something made there to answer from.
+		virtual bool IntersectSynced(const Ray& ray, float maxDistance, RaycastHit& hit) const { return Intersect(m_synced, ray, maxDistance, hit); };
+
 	private:
 		friend struct ColliderTree;
 		friend struct Simulation;
 
-		bool RaycastAt(const glm::mat4& world, const Ray& ray, RaycastHit& hit, float maxDistance);
+		// Raycast under world, or where the last sync found it for none.
+		bool RaycastAt(const glm::mat4* world, const Ray& ray, RaycastHit& hit, float maxDistance);
 
 		// Refresh, between syncs: a shape that changed is refitted in its tree,
 		// so the tree's raycasts still reach all of it.

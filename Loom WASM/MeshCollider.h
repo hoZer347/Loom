@@ -63,6 +63,7 @@ namespace Loom
 
 		Bounds BoundsIn(const glm::mat4& world) const override;
 		bool Intersect(const glm::mat4& world, const Ray& ray, float maxDistance, RaycastHit& hit) const override;
+		bool IntersectSynced(const Ray& ray, float maxDistance, RaycastHit& hit) const override { return IntersectPosed(ray, maxDistance, hit); };
 
 		#pragma endregion
 
@@ -76,27 +77,37 @@ namespace Loom
 			glm::vec3 Centre() const;
 		};
 
-		// Laid out depth first: a branch's first child follows it, and second
-		// says where its other one is.
-		struct Node
+		// Up to four children, so that a ray tries all their boxes at once and
+		// the tree is half as deep as one of pairs. Each is a branch further
+		// on, or a leaf: a run of triangles.
+		struct Branch
 		{
-			Bounds bounds;
+			// Where each child's branch is, or its leaf's first triangle.
+			uint32_t children[BoundsQuad::BOXES]{ };
 
-			// A leaf's triangles; count is 0 for a branch.
-			uint32_t first = 0;
-			uint32_t count = 0;
+			// A leaf's triangles; 0 for a branch.
+			uint8_t counts[BoundsQuad::BOXES]{ };
 
-			uint32_t second = 0;
+			uint32_t used = 0;
 		};
+
+		// The box around a run of triangles.
+		static Bounds Box(const std::vector<Triangle>& triangles, uint32_t first, uint32_t count);
 
 		void Rebuild() const;
 
 		// The nearest of triangles the ray meets within nearest, through the
-		// tree with each node's box as boxOf gives it: its distance, in place
+		// tree with boxes as each branch's children's: its distance, in place
 		// of nearest, and its face's normal, of any length.
-		template<typename BoxOf>
-		bool Nearest(const std::vector<Triangle>& triangles, const BoxOf& boxOf, const Ray& ray, float& nearest, glm::vec3& normal) const;
-		void Build(uint32_t first, uint32_t count) const;
+		bool Nearest(const std::vector<Triangle>& triangles, const std::vector<BoundsQuad>& boxes, const Ray& ray, float& nearest, glm::vec3& normal) const;
+
+		// Puts the half of a run of triangles lying lower along the way their
+		// centres spread the most first, and answers how many that is.
+		uint32_t Halve(uint32_t first, uint32_t count) const;
+
+		// Makes the branch over a run of triangles and all under it, and
+		// answers where it is.
+		uint32_t Build(uint32_t first, uint32_t count) const;
 
 		#pragma endregion
 
@@ -115,13 +126,17 @@ namespace Loom
 
 		#pragma region Tree
 
+		// The triangles, the tree's branches from the root on, each branch's
+		// children's boxes, and the box around them all.
 		mutable std::vector<Triangle> m_triangles{ };
-		mutable std::vector<Node> m_nodes{ };
+		mutable std::vector<Branch> m_branches{ };
+		mutable std::vector<BoundsQuad> m_boxes{ };
+		mutable Bounds m_bounds{ };
 
-		// The triangles, and each node's box around them, as the last Pose
+		// The triangles, and each branch's children's boxes, as the last Pose
 		// put them.
 		mutable std::vector<Triangle> m_posed{ };
-		mutable std::vector<Bounds> m_posedBounds{ };
+		mutable std::vector<BoundsQuad> m_posedBoxes{ };
 
 		#pragma endregion
 	};

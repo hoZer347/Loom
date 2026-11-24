@@ -59,6 +59,84 @@ static Loom::MeshCollider* PlaceMesh(
 	return collider;
 };
 
+// Triangles strewn up to spread from the origin, each corner up to size from
+// its triangle's middle: added to a mesh's vertices, and to corners.
+static void Strew(
+	std::mt19937& random,
+	int triangles,
+	float spread,
+	float size,
+	std::vector<float>& vertices,
+	std::vector<glm::vec3>& corners)
+{
+	std::uniform_real_distribution<float> place(-spread, spread);
+	std::uniform_real_distribution<float> corner(-size, size);
+
+	for (int i = 0; i < triangles; i++)
+	{
+		const glm::vec3 centre(place(random), place(random), place(random));
+
+		for (size_t c = 0; c < CORNERS; c++)
+		{
+			const glm::vec3 point = centre + glm::vec3(corner(random), corner(random), corner(random));
+			vertices.insert(vertices.end(), { point.x, point.y, point.z });
+			corners.push_back(point);
+		};
+	};
+};
+
+// How far along a ray the nearest of the triangles is, or INFINITE_DISTANCE.
+// Every one by brute force, by other maths than the collider's: the plane,
+// then inside all three edges.
+static float Nearest(
+	const std::vector<glm::vec3>& corners,
+	const glm::vec3& origin,
+	const glm::vec3& direction)
+{
+	float nearest = Loom::INFINITE_DISTANCE;
+
+	for (size_t t = 0; t < corners.size(); t += CORNERS)
+	{
+		const glm::vec3 normal = glm::cross(corners[t + 1] - corners[t], corners[t + 2] - corners[t]);
+		const float facing = glm::dot(normal, direction);
+
+		if (facing == 0.0f)
+			continue;
+
+		const float distance = glm::dot(normal, corners[t] - origin) / facing;
+
+		if (distance < 0.0f || distance >= nearest)
+			continue;
+
+		const glm::vec3 point = origin + direction * distance;
+		bool inside = true;
+
+		for (size_t e = 0; e < CORNERS; e++)
+		{
+			const glm::vec3& from = corners[t + e];
+			const glm::vec3& to = corners[t + (e + 1) % CORNERS];
+
+			if (glm::dot(glm::cross(to - from, point - from), normal) < 0.0f)
+				inside = false;
+		};
+
+		if (inside)
+			nearest = distance;
+	};
+
+	return nearest;
+};
+
+// The box around a triangle.
+static Loom::Bounds Around(const glm::vec3* triangle)
+{
+	return
+	{
+		(glm::min)((glm::min)(triangle[0], triangle[1]), triangle[2]),
+		(glm::max)((glm::max)(triangle[0], triangle[1]), triangle[2]),
+	};
+};
+
 #pragma endregion
 
 
@@ -280,22 +358,10 @@ TEST_SUITE("MeshCollider")
 
 		std::mt19937 random(SEED);
 		std::uniform_real_distribution<float> place(-SPREAD, SPREAD);
-		std::uniform_real_distribution<float> corner(-SIZE, SIZE);
 
 		std::vector<float> vertices{ };
 		std::vector<glm::vec3> corners{ };
-
-		for (int i = 0; i < TRIANGLES; i++)
-		{
-			const glm::vec3 centre(place(random), place(random), place(random));
-
-			for (size_t c = 0; c < CORNERS; c++)
-			{
-				const glm::vec3 point = centre + glm::vec3(corner(random), corner(random), corner(random));
-				vertices.insert(vertices.end(), { point.x, point.y, point.z });
-				corners.push_back(point);
-			};
-		};
+		Strew(random, TRIANGLES, SPREAD, SIZE, vertices, corners);
 
 		Loom::MeshCollider* collider = PlaceMesh(scene, glm::vec3(0.0f), vertices);
 
@@ -307,38 +373,7 @@ TEST_SUITE("MeshCollider")
 			const glm::vec3 origin(place(random), place(random), place(random));
 			const glm::vec3 direction = glm::normalize(glm::vec3(place(random), place(random), place(random)));
 
-			// Every triangle by brute force, by other maths than the collider's:
-			// the plane, then inside all three edges.
-			float nearest = Loom::INFINITE_DISTANCE;
-
-			for (size_t t = 0; t < corners.size(); t += CORNERS)
-			{
-				const glm::vec3 normal = glm::cross(corners[t + 1] - corners[t], corners[t + 2] - corners[t]);
-				const float facing = glm::dot(normal, direction);
-
-				if (facing == 0.0f)
-					continue;
-
-				const float distance = glm::dot(normal, corners[t] - origin) / facing;
-
-				if (distance < 0.0f || distance >= nearest)
-					continue;
-
-				const glm::vec3 point = origin + direction * distance;
-				bool inside = true;
-
-				for (size_t e = 0; e < CORNERS; e++)
-				{
-					const glm::vec3& from = corners[t + e];
-					const glm::vec3& to = corners[t + (e + 1) % CORNERS];
-
-					if (glm::dot(glm::cross(to - from, point - from), normal) < 0.0f)
-						inside = false;
-				};
-
-				if (inside)
-					nearest = distance;
-			};
+			const float nearest = Nearest(corners, origin, direction);
 
 			if (nearest != Loom::INFINITE_DISTANCE)
 				hits++;
@@ -353,6 +388,194 @@ TEST_SUITE("MeshCollider")
 
 		CHECK(hits > 0);
 		CHECK(agreed == RAYS);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a mesh of any few triangles answers what testing every one would")
+	{
+		// Enough to fill a branch of the tree part way, exactly, and a few deep.
+		constexpr int MOST_TRIANGLES = 40;
+		constexpr int RAYS = 50;
+		constexpr unsigned SEED = 23;
+		constexpr float SPREAD = 4.0f;
+		constexpr float SIZE = 1.5f;
+		constexpr float AIM = 0.2f;
+
+		Loom::Scene scene("few triangles");
+		Pump();
+
+		std::mt19937 random(SEED);
+		std::uniform_real_distribution<float> place(-SPREAD, SPREAD);
+
+		int asked = 0;
+		int agreed = 0;
+		int hits = 0;
+
+		for (int triangles = 1; triangles <= MOST_TRIANGLES; triangles++)
+		{
+			std::vector<float> vertices{ };
+			std::vector<glm::vec3> corners{ };
+			Strew(random, triangles, SPREAD, SIZE, vertices, corners);
+
+			Loom::MeshCollider* collider = PlaceMesh(scene, glm::vec3(0.0f), vertices);
+
+			std::uniform_int_distribution<int> pick(0, triangles - 1);
+
+			for (int i = 0; i < RAYS; i++)
+			{
+				// Toward somewhere about the middle of one of them, so that many hit.
+				const glm::vec3* aimed = &corners[pick(random) * CORNERS];
+				const glm::vec3 middle = (aimed[0] + aimed[1] + aimed[2]) / (float)CORNERS;
+				const glm::vec3 target = middle + glm::vec3(place(random), place(random), place(random)) * AIM;
+
+				const glm::vec3 origin(place(random), place(random), place(random));
+				const glm::vec3 direction = glm::normalize(target - origin);
+
+				const float nearest = Nearest(corners, origin, direction);
+
+				Loom::RaycastHit hit;
+				const bool found = collider->Raycast({ origin, direction }, hit);
+
+				asked++;
+				hits += nearest != Loom::INFINITE_DISTANCE;
+
+				if (found == (nearest != Loom::INFINITE_DISTANCE)
+					&& (!found || hit.distance == doctest::Approx(nearest).epsilon(EPSILON)))
+					agreed++;
+			};
+
+			CHECK(collider->TriangleCount() == (size_t)triangles);
+		};
+
+		CHECK(hits > asked / 4);
+		CHECK(agreed == asked);
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "a mesh asked directly answers from where it is now, whether or not it or a parent has moved since the last step")
+	{
+		constexpr float AWAY = 5.0f;
+
+		const glm::vec3 ASIDE(10.0f, 0.0f, 0.0f);
+		const glm::vec3 ABOVE(0.0f, 20.0f, 0.0f);
+
+		Loom::Scene scene("moved mesh");
+		Pump();
+
+		Loom::GameObject* parent = scene.AddChild("Parent");
+		Pump();
+
+		Loom::MeshCollider* collider = PlaceMesh(scene, FORWARD * AWAY, SQUARE);
+		Loom::GameObject* object = collider->GetGameObject();
+
+		object->SetParent(parent);
+		Pump();
+
+		// Whether a ray along -Z from origin meets the square, AWAY off.
+		const auto met =
+			[collider, AWAY](const glm::vec3& origin)
+			{
+				Loom::RaycastHit hit;
+
+				return collider->Raycast({ origin, FORWARD }, hit)
+					&& hit.distance == doctest::Approx(AWAY).epsilon(EPSILON);
+			};
+
+		scene.Physics();
+
+		CHECK(met(glm::vec3(0.0f)));
+		CHECK_FALSE(met(ASIDE));
+
+		SUBCASE("moved itself")
+		{
+			object->transform.position = ASIDE + FORWARD * AWAY;
+
+			CHECK(met(ASIDE));
+			CHECK_FALSE(met(glm::vec3(0.0f)));
+
+			scene.Physics();
+
+			CHECK(met(ASIDE));
+			CHECK_FALSE(met(glm::vec3(0.0f)));
+		};
+
+		SUBCASE("under a parent that moved")
+		{
+			parent->transform.position = ABOVE;
+
+			CHECK(met(ABOVE));
+			CHECK_FALSE(met(glm::vec3(0.0f)));
+
+			scene.Physics();
+
+			CHECK(met(ABOVE));
+			CHECK_FALSE(met(glm::vec3(0.0f)));
+		};
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "TrianglesNear answers every triangle whose box reaches the one asked about, where the last step put them")
+	{
+		constexpr int TRIANGLES = 500;
+		constexpr int BOXES = 100;
+		constexpr unsigned SEED = 31;
+		constexpr float SPREAD = 10.0f;
+		constexpr float SIZE = 0.8f;
+		constexpr float MOST_REACH = 4.0f;
+		constexpr float FAR = 1000.0f;
+
+		const glm::vec3 MOVED(30.0f, -4.0f, 7.0f);
+
+		Loom::Scene scene("triangles near");
+		Pump();
+
+		std::mt19937 random(SEED);
+		std::uniform_real_distribution<float> place(-SPREAD, SPREAD);
+		std::uniform_real_distribution<float> reach(0.0f, MOST_REACH);
+
+		std::vector<float> vertices{ };
+		std::vector<glm::vec3> corners{ };
+		Strew(random, TRIANGLES, SPREAD, SIZE, vertices, corners);
+
+		const Loom::MeshCollider* collider = PlaceMesh(scene, MOVED, vertices);
+		scene.Physics();
+
+		for (glm::vec3& corner : corners)
+			corner += MOVED;
+
+		std::vector<glm::vec3> all{ };
+		collider->TrianglesNear({ MOVED - glm::vec3(FAR), MOVED + glm::vec3(FAR) }, all);
+		CHECK(all.size() == corners.size());
+
+		std::vector<glm::vec3> none{ };
+		collider->TrianglesNear({ MOVED + glm::vec3(FAR), MOVED + glm::vec3(FAR + 1.0f) }, none);
+		CHECK(none.empty());
+
+		int agreed = 0;
+		size_t reached = 0;
+
+		for (int i = 0; i < BOXES; i++)
+		{
+			const glm::vec3 middle = MOVED + glm::vec3(place(random), place(random), place(random));
+			const glm::vec3 half(reach(random), reach(random), reach(random));
+			const Loom::Bounds near{ middle - half, middle + half };
+
+			size_t expected = 0;
+
+			for (size_t t = 0; t < corners.size(); t += CORNERS)
+				expected += Around(&corners[t]).Overlaps(near);
+
+			std::vector<glm::vec3> found{ };
+			collider->TrianglesNear(near, found);
+
+			bool reaching = found.size() == expected * CORNERS;
+
+			for (size_t t = 0; t < found.size(); t += CORNERS)
+				reaching = reaching && Around(&found[t]).Overlaps(near);
+
+			agreed += reaching;
+			reached += expected;
+		};
+
+		CHECK(reached > 0);
+		CHECK(agreed == BOXES);
 	};
 
 	#pragma endregion

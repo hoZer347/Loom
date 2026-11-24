@@ -78,6 +78,10 @@ namespace Loom
 		// travel, so Reach or Place would leave it be. Reads only, so many
 		// are asked at once.
 		bool Fits(const Collider& collider, const glm::vec3& travel) const;
+
+		// Whether collider's GameObject and those above it are all where they
+		// were at its last sync here, so it is still where the tree has it.
+		bool Unmoved(const Collider& collider) const;
 		void EndSync();
 
 		// The colliders whose leaves went in or were refitted since the last
@@ -156,10 +160,6 @@ namespace Loom
 		#pragma endregion
 
 		#pragma region Syncing
-
-		// Whether collider's GameObject and those above it are all where they
-		// were at its last sync.
-		bool Unmoved(const Collider& collider) const;
 
 		// Puts leaf where bounds and the travel from them need it, unless its
 		// padding still covers them and the next step's travel.

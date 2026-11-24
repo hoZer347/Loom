@@ -52,7 +52,14 @@ namespace Loom
 		const std::unique_lock catching(ColliderTree::guard);
 		CatchUp();
 
-		return RaycastAt(WorldOf(m_gameObject), ray, hit, maxDistance);
+		// One the tree holds that has not moved since is where the tree has
+		// it, with no world to work out again for every ray.
+		if (m_tree && m_tree->Unmoved(*this))
+			return RaycastAt(nullptr, ray, hit, maxDistance);
+
+		const glm::mat4 world = WorldOf(m_gameObject);
+
+		return RaycastAt(&world, ray, hit, maxDistance);
 	};
 
 	Bounds Collider::WorldBounds() const
@@ -74,14 +81,15 @@ namespace Loom
 		return lines;
 	};
 
-	bool Collider::RaycastAt(const glm::mat4& world, const Ray& ray, RaycastHit& hit, float maxDistance)
+	bool Collider::RaycastAt(const glm::mat4* world, const Ray& ray, RaycastHit& hit, float maxDistance)
 	{
 		if (glm::length(ray.direction) == 0.0f)
 			return false;
 
+		const Ray along{ ray.origin, glm::normalize(ray.direction) };
 		RaycastHit found;
 
-		if (!Intersect(world, { ray.origin, glm::normalize(ray.direction) }, maxDistance, found))
+		if (!(world ? Intersect(*world, along, maxDistance, found) : IntersectSynced(along, maxDistance, found)))
 			return false;
 
 		found.collider = this;
