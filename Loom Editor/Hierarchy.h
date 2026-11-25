@@ -1,7 +1,11 @@
 #pragma once
 
+#include "Guid.h"
+
 #include <cstddef>
+#include <cstdint>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -68,6 +72,28 @@ namespace Loom
 			const RowsBelow& rows_below,
 			const View& view,
 			const GameObject* kept);
+
+		#pragma endregion
+
+		#pragma region Open
+
+		// Which nodes are drawn open. A node opens and closes only when asked
+		// to, never for the children it gains, so one a game fills as it plays
+		// stays closed. They are kept by m_ID so each copy of a scene opened
+		// twice has its own, and with their GUIDs: an undone delete and a
+		// prefab read again make new objects under the GUIDs they had. Scene
+		// roots start open, so those closed are kept instead.
+		struct OpenNodes
+		{
+			std::unordered_map<uint64_t, Guid> nodes{ };
+			std::unordered_set<uint64_t> closed_roots{ };
+
+			bool Shows(const GameObject& node) const;
+			void Set(const GameObject& node, bool open);
+
+			// Opens every node above node, so its row is drawn.
+			void Reveal(const GameObject& node);
+		};
 
 		#pragma endregion
 

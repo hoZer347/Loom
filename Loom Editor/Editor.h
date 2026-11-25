@@ -581,11 +581,6 @@ namespace Loom
 		// counts the rows each one's open subtree takes below its own.
 		void GatherOpenNodes();
 
-		// Whether node is drawn open. One that has gained a child since it was
-		// last drawn opens.
-		bool NodeOpen(const GameObject& node);
-		void SetNodeOpen(const GameObject& node, bool open);
-
 		// The eye at the right of the row just drawn, which disables or enables
 		// the object. Faded when an ancestor already disables it.
 		void DrawEnableToggle(GameObject* gameObject, bool parent_disabled, const ImRect& eye);
@@ -1149,9 +1144,6 @@ namespace Loom
 
 		// Makes the selection what a click or key in the Hierarchy asked for.
 		void ApplySelection(const ImGuiMultiSelectIO& io);
-
-		// Whether the Hierarchy draws node open, without counting it as drawn.
-		bool ShownOpen(const GameObject& node) const;
 
 		#pragma endregion
 
@@ -1788,21 +1780,13 @@ namespace Loom
 
 		#pragma region Hierarchy
 
-		// The Hierarchy's open nodes, by m_ID so each copy of a scene opened
-		// twice has its own, and with their GUIDs: an undone delete and a
-		// prefab read again make new objects under the GUIDs they had. Scene
-		// roots start open, so those closed are kept instead.
-		std::unordered_map<uint64_t, Guid> m_openNodes{ };
-		std::unordered_set<uint64_t> m_closedRoots{ };
+		Hierarchy::OpenNodes m_open{ };
 
 		// This frame's open nodes under each node, with their sibling indices,
 		// and the rows below each one.
 		Hierarchy::OpenUnder m_openUnder{ };
 		Hierarchy::RowsBelow m_rowsBelow{ };
 
-		// How many children each row had when drawn last frame, and this frame.
-		std::unordered_map<uint64_t, size_t> m_childCounts{ };
-		std::unordered_map<uint64_t, size_t> m_drawnCounts{ };
 		// Double-clicking the selection in the hierarchy edits its name in place,
 		// in the same buffer as the inspector's name box.
 		bool m_renaming = false;

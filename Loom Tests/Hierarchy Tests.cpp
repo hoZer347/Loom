@@ -135,6 +135,84 @@ TEST_SUITE("Hierarchy")
 
 	#pragma endregion
 
+	#pragma region Open
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "A closed node stays closed when it gains children, and an open one open")
+	{
+		Loom::Scene scene("Open");
+		Loom::GameObject* closed = scene.AddChild("Closed");
+		Loom::GameObject* opened = scene.AddChild("Opened");
+		Pump();
+
+		Loom::Hierarchy::OpenNodes open{ };
+		Children(*closed, 1);
+		Children(*opened, 1);
+		open.Set(*opened, true);
+
+		CHECK_FALSE(open.Shows(*closed));
+		CHECK(open.Shows(*opened));
+
+		Children(*closed, 3);
+		Children(*opened, 3);
+
+		CHECK_FALSE(open.Shows(*closed));
+		CHECK(open.Shows(*opened));
+
+		open.Set(*opened, false);
+		Children(*opened, 1);
+
+		CHECK_FALSE(open.Shows(*opened));
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "A root is open until it is closed, and any other node closed until it is opened")
+	{
+		Loom::Scene scene("Open");
+		Loom::GameObject* node = scene.AddChild("Node");
+		Pump();
+
+		Loom::Hierarchy::OpenNodes open{ };
+
+		CHECK(open.Shows(scene.GetRoot()));
+		CHECK_FALSE(open.Shows(*node));
+
+		open.Set(scene.GetRoot(), false);
+		open.Set(*node, true);
+
+		CHECK_FALSE(open.Shows(scene.GetRoot()));
+		CHECK(open.Shows(*node));
+
+		open.Set(scene.GetRoot(), true);
+		open.Set(*node, false);
+
+		CHECK(open.Shows(scene.GetRoot()));
+		CHECK_FALSE(open.Shows(*node));
+	};
+
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "Reveal opens every node above a node, a closed root too, and neither the node nor its siblings")
+	{
+		Loom::Scene scene("Open");
+		Loom::GameObject* group = scene.AddChild("Group");
+		Loom::GameObject* beside = scene.AddChild("Beside");
+		Pump();
+
+		Loom::GameObject* inner = Children(*group, 1)[0];
+		Loom::GameObject* leaf = Children(*inner, 1)[0];
+		Children(*leaf, 1);
+		Children(*beside, 1);
+
+		Loom::Hierarchy::OpenNodes open{ };
+		open.Set(scene.GetRoot(), false);
+		open.Reveal(*leaf);
+
+		CHECK(open.Shows(scene.GetRoot()));
+		CHECK(open.Shows(*group));
+		CHECK(open.Shows(*inner));
+		CHECK_FALSE(open.Shows(*leaf));
+		CHECK_FALSE(open.Shows(*beside));
+	};
+
+	#pragma endregion
+
 	#pragma region Plans
 
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "Plan draws the closed rows in view and steps over the rest")

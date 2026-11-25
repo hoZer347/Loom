@@ -157,6 +157,38 @@ namespace Loom::Hierarchy
 
 	#pragma endregion
 
+	#pragma region Open
+
+	bool OpenNodes::Shows(const GameObject& node) const
+	{
+		return node.GetParent() == nullptr
+			? !closed_roots.contains(node.m_ID)
+			: nodes.contains(node.m_ID);
+	};
+
+	void OpenNodes::Set(const GameObject& node, bool open)
+	{
+		if (node.GetParent() == nullptr)
+		{
+			if (open)
+				closed_roots.erase(node.m_ID);
+			else
+				closed_roots.insert(node.m_ID);
+		}
+		else if (open)
+			nodes.emplace(node.m_ID, node.GetGuid());
+		else
+			nodes.erase(node.m_ID);
+	};
+
+	void OpenNodes::Reveal(const GameObject& node)
+	{
+		for (const GameObject* above = node.GetParent(); above; above = above->GetParent())
+			Set(*above, true);
+	};
+
+	#pragma endregion
+
 	#pragma region Dropping
 
 	Zone ZoneOf(float top, float bottom, float mouse, bool root)

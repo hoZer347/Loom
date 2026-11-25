@@ -1802,6 +1802,9 @@ namespace Loom
 		m_renaming = false;
 		m_newAssetFor = nullptr;
 		m_newAssetMade.clear();
+
+		if (gameObject)
+			m_open.Reveal(*gameObject);
 	};
 
 	void Editor::SetSelection(const std::vector<GameObject*>& objects)
@@ -1813,7 +1816,10 @@ namespace Loom
 
 		for (size_t i = 1; i < objects.size(); i++)
 			if (objects[i]->GetParent() && !IsSelected(*objects[i]))
+			{
 				m_selection.push_back(objects[i]->m_ID);
+				m_open.Reveal(*objects[i]);
+			};
 	};
 
 	std::vector<GameObject*> Editor::GetSelection() const
@@ -1861,7 +1867,7 @@ namespace Loom
 
 	std::vector<GameObject*> Editor::HierarchyRows() const
 	{
-		const auto open = [this](const GameObject& node) { return ShownOpen(node); };
+		const auto open = [this](const GameObject& node) { return m_open.Shows(node); };
 
 		std::vector<GameObject*> rows{ };
 
@@ -1873,14 +1879,14 @@ namespace Loom
 		};
 
 		for (Scene* scene : Scene::GetScenes())
-			if (ShownOpen(scene->GetRoot()))
+			if (m_open.Shows(scene->GetRoot()))
 				add(scene->GetRoot());
 
 		if (GameObject* prefab = GetPrefabRoot())
 		{
 			rows.push_back(prefab);
 
-			if (ShownOpen(*prefab))
+			if (m_open.Shows(*prefab))
 				add(*prefab);
 		};
 
@@ -3618,9 +3624,6 @@ namespace Loom
 
 				ImGui::EndPopup();
 			};
-
-			m_childCounts.swap(m_drawnCounts);
-			m_drawnCounts.clear();
 		};
 
 		ImGui::End();
@@ -3646,7 +3649,7 @@ namespace Loom
 				ImGuiCol_Text,
 				root.IsDisabled() ? ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled) : EditorTheme::AccentText);
 
-		const bool was_open = NodeOpen(root);
+		const bool was_open = m_open.Shows(root);
 		ImGui::SetNextItemOpen(was_open);
 
 		const ImRect eye = EyeRect();
@@ -3661,7 +3664,7 @@ namespace Loom
 			is_active ? "  [active]" : "");
 
 		if (open != was_open)
-			SetNodeOpen(root, open);
+			m_open.Set(root, open);
 
 		if (styled)
 			ImGui::PopStyleColor();
@@ -3725,7 +3728,7 @@ namespace Loom
 		if (IsSelected(*gameObject))
 			flags |= ImGuiTreeNodeFlags_Selected;
 
-		const bool was_open = NodeOpen(*gameObject);
+		const bool was_open = m_open.Shows(*gameObject);
 		ImGui::SetNextItemOpen(was_open);
 
 		const bool renaming = m_renaming && m_selected == gameObject;
@@ -3754,7 +3757,7 @@ namespace Loom
 
 		// A leaf draws open whatever it is set to, so it keeps what it was.
 		if (!leaf && open != was_open)
-			SetNodeOpen(*gameObject, open);
+			m_open.Set(*gameObject, open);
 
 		if (disabled || in_prefab)
 			ImGui::PopStyleColor();
@@ -3945,7 +3948,7 @@ namespace Loom
 
 		m_openUnder.clear();
 
-		for (const auto& [id, guid] : m_openNodes)
+		for (const auto& [id, guid] : m_open.nodes)
 		{
 			const GameObject* node = dynamic_cast<const GameObject*>(LoomObject::GetByID(id));
 
@@ -3963,42 +3966,8 @@ namespace Loom
 				m_openUnder[node->GetParent()].emplace_back(node->GetSiblingIndex(), node);
 		};
 
-		m_openNodes = std::move(open);
+		m_open.nodes = std::move(open);
 		m_rowsBelow = Hierarchy::CountRowsBelow(m_openUnder);
-	};
-
-	bool Editor::NodeOpen(const GameObject& node)
-	{
-		const size_t count = node.GetChildren().size();
-
-		if (const auto last = m_childCounts.find(node.m_ID); last != m_childCounts.end() && count > last->second)
-			SetNodeOpen(node, true);
-
-		m_drawnCounts[node.m_ID] = count;
-
-		return ShownOpen(node);
-	};
-
-	bool Editor::ShownOpen(const GameObject& node) const
-	{
-		return node.GetParent() == nullptr
-			? !m_closedRoots.contains(node.m_ID)
-			: m_openNodes.contains(node.m_ID);
-	};
-
-	void Editor::SetNodeOpen(const GameObject& node, bool open)
-	{
-		if (node.GetParent() == nullptr)
-		{
-			if (open)
-				m_closedRoots.erase(node.m_ID);
-			else
-				m_closedRoots.insert(node.m_ID);
-		}
-		else if (open)
-			m_openNodes.emplace(node.m_ID, node.GetGuid());
-		else
-			m_openNodes.erase(node.m_ID);
 	};
 
 	#pragma endregion
