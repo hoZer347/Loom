@@ -3568,12 +3568,19 @@ namespace Loom
 				-1);
 
 			// A selection made elsewhere is where a Shift+click range starts.
+			ImGuiMultiSelectTempData& multi_select = *ImGui::GetCurrentContext()->CurrentMultiSelect;
+
 			if (m_rangeSourceFor != m_selectedId)
-				ImGui::GetCurrentContext()->CurrentMultiSelect->Storage->RangeSrcItem = root || m_selected == nullptr
+			{
+				multi_select.Storage->RangeSrcItem = root || m_selected == nullptr
 					? ImGuiSelectionUserData_Invalid
 					: (ImGuiSelectionUserData)m_selectedId;
 
-			ApplySelection(ImGui::GetCurrentContext()->CurrentMultiSelect->IO);
+				// ImGui judges at the end by what it read at the start.
+				multi_select.IO.RangeSrcItem = multi_select.Storage->RangeSrcItem;
+			};
+
+			ApplySelection(multi_select.IO);
 
 			// Tree ids are GUIDs, which a scene opened twice shares with its copy.
 			std::unordered_map<Guid, int> copies{ };
@@ -3586,6 +3593,11 @@ namespace Loom
 			};
 
 			DrawPrefabNode();
+
+			// A row out of view is not drawn, and so not given to ImGui.
+			const GameObject* range_source = LiveObject((uint64_t)multi_select.IO.RangeSrcItem);
+
+			Hierarchy::KeepRangeSource(range_source && m_open.Lists(*range_source));
 
 			ApplySelection(*ImGui::EndMultiSelect());
 			m_rangeSourceFor = m_selectedId;

@@ -192,6 +192,28 @@ TEST_SUITE("Hierarchy")
 		CHECK_FALSE(open.Shows(*node));
 	};
 
+	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "Lists a node while every node above it is open, whether or not it is open itself")
+	{
+		Loom::Scene scene("Open");
+		Loom::GameObject* group = scene.AddChild("Group");
+		Pump();
+
+		Loom::GameObject* leaf = Children(*group, 1)[0];
+
+		Loom::Hierarchy::OpenNodes open{ };
+
+		CHECK(open.Lists(scene.GetRoot()));
+		CHECK(open.Lists(*group));
+		CHECK_FALSE(open.Lists(*leaf));
+
+		open.Set(*group, true);
+		CHECK(open.Lists(*leaf));
+
+		open.Set(scene.GetRoot(), false);
+		CHECK_FALSE(open.Lists(*group));
+		CHECK_FALSE(open.Lists(*leaf));
+	};
+
 	TEST_CASE_FIXTURE(LoomTests::EngineFixture, "Reveal opens every node above a node, a closed root too, and neither the node nor its siblings")
 	{
 		Loom::Scene scene("Open");

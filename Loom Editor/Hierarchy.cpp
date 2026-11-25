@@ -190,6 +190,15 @@ namespace Loom::Hierarchy
 			Set(*above, true);
 	};
 
+	bool OpenNodes::Lists(const GameObject& node) const
+	{
+		for (const GameObject* above = node.GetParent(); above; above = above->GetParent())
+			if (!Shows(*above))
+				return false;
+
+		return true;
+	};
+
 	#pragma endregion
 
 	#pragma region Dropping

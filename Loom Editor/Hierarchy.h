@@ -93,6 +93,10 @@ namespace Loom
 
 			// Opens every node above node, so its row is drawn.
 			void Reveal(const GameObject& node);
+
+			// Whether every node above node is open, so its row is one of the
+			// Hierarchy's, in view or not.
+			bool Lists(const GameObject& node) const;
 		};
 
 		#pragma endregion
