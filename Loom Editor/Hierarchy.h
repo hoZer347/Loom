@@ -137,5 +137,14 @@ namespace Loom
 			GameObject& dragged);
 
 		#pragma endregion
+
+		#pragma region Ranges
+
+		// ImGui forgets the row a Shift+click range starts from in any frame
+		// that row is not drawn, and a row out of view is not. Called ahead of
+		// EndMultiSelect with whether that row is still listed, this keeps it.
+		void KeepRangeSource(bool listed);
+
+		#pragma endregion
 	};
 };

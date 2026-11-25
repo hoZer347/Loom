@@ -3,6 +3,9 @@
 #include "GameObject.h"
 #include "MultiEdit.h"
 
+#include "imgui.h"
+#include "imgui_internal.h"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -299,6 +302,17 @@ namespace Loom::Hierarchy
 			moving.push_back(gameObject);
 
 		return moving;
+	};
+
+	#pragma endregion
+
+	#pragma region Ranges
+
+	void KeepRangeSource(bool listed)
+	{
+		// EndMultiSelect takes a source that was passed as one still there.
+		if (listed)
+			ImGui::GetCurrentContext()->CurrentMultiSelect->RangeSrcPassedBy = true;
 	};
 
 	#pragma endregion

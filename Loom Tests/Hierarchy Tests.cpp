@@ -6,7 +6,11 @@
 #include "Hierarchy.h"
 #include "Scene.h"
 
+#include "imgui.h"
+
+#include <algorithm>
 #include <chrono>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -419,6 +423,110 @@ TEST_SUITE("Hierarchy")
 
 		CHECK(moving == selection);
 		CHECK(taken < budget_milliseconds);
+	};
+
+	#pragma endregion
+
+	#pragma region Ranges
+
+	TEST_CASE("KeepRangeSource has a Shift+click reach back to a row scrolled out of view")
+	{
+		constexpr float width = 400.0f;
+		constexpr float height = 300.0f;
+		constexpr float frame_time = 1.0f / 60.0f;
+		constexpr int shown = 10;
+		constexpr int source = 2;
+		constexpr int scrolled_to = 50;
+		constexpr int target = 55;
+
+		ImGuiContext* const context = ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2(width, height);
+		io.DeltaTime = frame_time;
+
+		// Clicks this close together would otherwise double-click.
+		io.MouseDoubleClickTime = 0.0f;
+
+		unsigned char* pixels = nullptr;
+		int atlas_width = 0;
+		int atlas_height = 0;
+		io.Fonts->GetTexDataAsRGBA32(&pixels, &atlas_width, &atlas_height);
+
+		bool keep = false;
+		int first = 0;
+		std::vector<float> row_y(shown);
+		std::pair<int, int> range{ -1, -1 };
+
+		// The rows from first on, as the Hierarchy draws only those in view.
+		const auto frame =
+			[&]
+			{
+				ImGui::NewFrame();
+				ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+				ImGui::SetNextWindowSize(io.DisplaySize);
+				ImGui::Begin("Rows");
+				ImGui::BeginMultiSelect(ImGuiMultiSelectFlags_None, -1, -1);
+
+				for (int row = first; row < first + shown; row++)
+				{
+					ImGui::SetNextItemSelectionUserData(row);
+					ImGui::Selectable(std::to_string(row).c_str(), false);
+
+					row_y[row - first] = (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) / 2.0f;
+				};
+
+				Loom::Hierarchy::KeepRangeSource(keep);
+
+				for (const ImGuiSelectionRequest& request : ImGui::EndMultiSelect()->Requests)
+					if (request.Type == ImGuiSelectionRequestType_SetRange)
+						range = std::minmax((int)request.RangeFirstItem, (int)request.RangeLastItem);
+
+				ImGui::End();
+				ImGui::EndFrame();
+			};
+
+		const auto click =
+			[&](int row, ImGuiKey modifier = ImGuiKey_None)
+			{
+				if (modifier != ImGuiKey_None)
+					io.AddKeyEvent(modifier, true);
+
+				io.AddMousePosEvent(width / 2.0f, row_y[row - first]);
+				frame();
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+				frame();
+				io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+				frame();
+
+				if (modifier != ImGuiKey_None)
+					io.AddKeyEvent(modifier, false);
+
+				frame();
+			};
+
+		const auto range_after_scrolling =
+			[&]
+			{
+				first = 0;
+				frame();
+				click(source);
+				REQUIRE(range == std::pair<int, int>{ source, source });
+
+				first = scrolled_to;
+				frame();
+				click(target, ImGuiMod_Shift);
+
+				return range;
+			};
+
+		// Left to ImGui the range starts over at the row clicked.
+		CHECK(range_after_scrolling() == std::pair<int, int>{ target, target });
+
+		keep = true;
+		CHECK(range_after_scrolling() == std::pair<int, int>{ source, target });
+
+		ImGui::DestroyContext(context);
 	};
 
 	#pragma endregion
