@@ -53,10 +53,14 @@ namespace Loom
 
 		void Clear();
 
-		// Lines that name a file inside this folder name it from the folder,
-		// and link to it when it is there. A line also links an absolute path
-		// to a file that exists, as written, with or without a project.
+		// The console never shows the project folder or the engine folder. A line
+		// that names a file inside one shows it from that folder, and links to it
+		// when it is there; the project wins where it sits inside the engine.
+		// A line also links an absolute path to a file that exists outside both,
+		// shown relative to the project, else to the engine, else by its name.
+		// An empty folder means none.
 		void SetProject(const std::string& folder);
+		void SetEngine(const std::string& folder);
 
 		// Walks the buffered lines under the lock, so the console can draw them
 		// without copying the whole buffer every frame. A line keeps its id
@@ -104,6 +108,7 @@ namespace Loom
 		std::vector<Line> lines;
 		size_t dropped = 0;
 		std::string project;
+		std::string engine;
 
 		Sink out_sink, err_sink;
 		std::streambuf* previous_out = nullptr;

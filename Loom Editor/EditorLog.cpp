@@ -7,6 +7,7 @@
 #include <iostream>
 #include <optional>
 #include <string_view>
+#include <vector>
 
 
 namespace Loom
@@ -43,6 +44,17 @@ namespace Loom
 				[](char a, char b) { return Folded(a) == Folded(b); });
 
 			return (size_t)(found - text.begin());
+		};
+
+		// A root as the text names it, '/' separated and without a trailing one.
+		std::string Folder(const std::string& folder)
+		{
+			std::string root = std::filesystem::path(folder).lexically_normal().generic_string();
+
+			while (!root.empty() && IsSeparator(root.back()))
+				root.pop_back();
+
+			return root;
 		};
 
 		// Where a name may end inside a run; the longest that is a file wins.
@@ -122,32 +134,6 @@ namespace Loom
 			link.length = at + 1 - link.start;
 		};
 
-		// The size of the root an absolute path starts with at, a drive letter and its colon or a lone slash, or 0 for none.
-		size_t AbsoluteRoot(const std::string& text, size_t at)
-		{
-			constexpr size_t drive_root = 2;
-			constexpr size_t slash_root = 1;
-			constexpr std::string_view opens_slash_path = "\"'(<[=";
-
-			const bool drive =
-				at + drive_root < text.size() &&
-				std::isalpha((unsigned char)text[at]) &&
-				text[at + 1] == ':' &&
-				IsSeparator(text[at + drive_root]) &&
-				(at == 0 || !std::isalnum((unsigned char)text[at - 1]));
-
-			if (drive)
-				return drive_root;
-
-			const bool slash =
-				text[at] == '/' &&
-				(at == 0
-					|| std::isspace((unsigned char)text[at - 1])
-					|| opens_slash_path.find(text[at - 1]) != std::string_view::npos);
-
-			return slash ? slash_root : 0;
-		};
-
 		bool Covered(const EditorLog::Line& line, size_t at)
 		{
 			return std::any_of(
@@ -156,29 +142,103 @@ namespace Loom
 				[at](const EditorLog::Link& link) { return at >= link.start && at < link.start + link.length; });
 		};
 
-		// Links an absolute path to a file that is there, as the line has it.
-		void AddAbsoluteLinks(EditorLog::Line& line)
+		// An absolute path starts the line, follows whitespace, or follows one of these.
+		bool MayStartPath(const std::string& text, size_t at)
 		{
-			const std::string& text = line.text;
+			constexpr std::string_view opens_path = "\"'(<[=>";
+
+			return at == 0
+				|| std::isspace((unsigned char)text[at - 1])
+				|| opens_path.find(text[at - 1]) != std::string_view::npos;
+		};
+
+		// A file outside every root, from the project, else from the engine, else by its name.
+		std::string Shown(const std::string& path, const std::string& project, const std::string& engine)
+		{
+			const std::filesystem::path file(path);
+
+			for (const std::string* root : { &project, &engine })
+			{
+				if (root->empty())
+					continue;
+
+				const std::filesystem::path relative = file.lexically_relative(*root);
+
+				if (!relative.empty())
+					return relative.generic_string();
+			};
+
+			return file.filename().generic_string();
+		};
+
+		// Links an absolute path to a file that is there, shown relative to a root.
+		void AddAbsoluteLinks(EditorLog::Line& line, const std::string& project, const std::string& engine)
+		{
+			struct Replacement
+			{
+				size_t start;
+				size_t length;
+				size_t shown;
+			};
+
+			const std::string text = line.text;
+			std::string result;
+			std::vector<Replacement> replaced;
+			std::vector<EditorLog::Link> added;
+			size_t copied = 0;
 
 			for (size_t at = 0; at < text.size(); at++)
 			{
-				const size_t root = AbsoluteRoot(text, at);
-
-				if (root == 0 || Covered(line, at))
+				if (!MayStartPath(text, at) || Covered(line, at))
 					continue;
 
-				size_t run = at + root;
+				const std::filesystem::path candidate(text.substr(at));
+
+				if (!candidate.is_absolute())
+					continue;
+
+				size_t run = at + candidate.root_path().native().size();
 
 				while (run < text.size() && !EndsPath(text[run]))
 					run++;
 
-				if (std::optional<EditorLog::Link> link = FileLink("", text.substr(0, run), at))
-				{
-					at = link->start + link->length - 1;
-					line.links.push_back(std::move(*link));
-				};
+				std::optional<EditorLog::Link> link = FileLink("", text.substr(0, run), at);
+
+				if (!link)
+					continue;
+
+				const std::string shown = Shown(link->path, project, engine);
+
+				result.append(text, copied, at - copied);
+				replaced.push_back({ at, link->length, shown.size() });
+
+				copied = at + link->length;
+				at = copied - 1;
+
+				link->start = result.size();
+				link->length = shown.size();
+				result += shown;
+				added.push_back(std::move(*link));
 			};
+
+			if (replaced.empty())
+				return;
+
+			result.append(text, copied);
+
+			for (EditorLog::Link& link : line.links)
+			{
+				const size_t original = link.start;
+
+				for (const Replacement& replacement : replaced)
+					if (replacement.start + replacement.length <= original)
+						link.start = link.start + replacement.shown - replacement.length;
+			};
+
+			line.text = std::move(result);
+
+			for (EditorLog::Link& link : added)
+				line.links.push_back(std::move(link));
 
 			std::sort(
 				line.links.begin(),
@@ -186,40 +246,65 @@ namespace Loom
 				[](const EditorLog::Link& a, const EditorLog::Link& b) { return a.start < b.start; });
 		};
 
-		EditorLog::Line Local(const std::string& text, const std::string& project, bool is_error)
+		struct RootMatch
+		{
+			size_t at = 0;
+			const std::string* root = nullptr;
+		};
+
+		// The first root the text names from a separator on, the deepest at a tie, or at the text's size for none.
+		RootMatch NextRoot(const std::string& text, size_t from, const std::vector<std::string>& roots)
+		{
+			RootMatch best{ text.size(), nullptr };
+
+			for (const std::string& root : roots)
+			{
+				size_t at = Find(text, from, root);
+
+				// The folder itself, or another whose name starts with it, is not under it.
+				while (at < text.size() && (at + root.size() >= text.size() || !IsSeparator(text[at + root.size()])))
+					at = Find(text, at + root.size(), root);
+
+				if (at < best.at || (at == best.at && at < text.size() && root.size() > best.root->size()))
+					best = { at, &root };
+			};
+
+			return best;
+		};
+
+		EditorLog::Line Local(const std::string& text, const std::string& project, const std::string& engine, bool is_error)
 		{
 			EditorLog::Line local{ "", is_error, { } };
 
+			std::vector<std::string> roots;
+
+			for (const std::string* root : { &project, &engine })
+				if (!root->empty())
+					roots.push_back(*root);
+
 			size_t from = 0;
-			size_t at = project.empty() ? text.size() : Find(text, from, project);
+			RootMatch match = NextRoot(text, from, roots);
 
-			while (at < text.size())
+			while (match.at < text.size())
 			{
-				const size_t after = at + project.size();
+				local.text.append(text, from, match.at - from);
+				from = match.at + match.root->size() + 1;
 
-				// The folder itself, or another whose name starts with it.
-				if (after >= text.size() || !IsSeparator(text[after]))
-				{
-					at = Find(text, after, project);
-					continue;
-				};
-
-				local.text.append(text, from, at - from);
-				from = after + 1;
-				at = Find(text, from, project);
-
+				const RootMatch next = NextRoot(text, from, roots);
 				const size_t start = local.text.size();
 
-				for (; from < at && !EndsPath(text[from]); from++)
+				for (; from < next.at && !EndsPath(text[from]); from++)
 					local.text += IsSeparator(text[from]) ? '/' : text[from];
 
-				if (std::optional<EditorLog::Link> link = FileLink(project, local.text, start))
+				if (std::optional<EditorLog::Link> link = FileLink(*match.root, local.text, start))
 					local.links.push_back(std::move(*link));
+
+				match = next;
 			};
 
 			local.text.append(text, from);
 
-			AddAbsoluteLinks(local);
+			AddAbsoluteLinks(local, project, engine);
 
 			for (EditorLog::Link& link : local.links)
 				ReadLocation(local.text, link);
@@ -296,10 +381,14 @@ namespace Loom
 	{
 		std::scoped_lock lock(mutex);
 
-		project = std::filesystem::path(folder).lexically_normal().generic_string();
+		project = Folder(folder);
+	};
 
-		while (!project.empty() && IsSeparator(project.back()))
-			project.pop_back();
+	void EditorLog::SetEngine(const std::string& folder)
+	{
+		std::scoped_lock lock(mutex);
+
+		engine = Folder(folder);
 	};
 
 	void EditorLog::ForEach(const std::function<void(size_t, const Line&)>& visit) const
@@ -321,7 +410,7 @@ namespace Loom
 
 		if (c == '\n')
 		{
-			log->lines.push_back(Local(pending, log->project, is_error));
+			log->lines.push_back(Local(pending, log->project, log->engine, is_error));
 
 			if (log->lines.size() > max_lines)
 			{

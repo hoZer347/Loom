@@ -24,6 +24,39 @@ namespace
 {
 	std::string clipboard;
 
+	// A folder of a test's own beside the project, holding the files it names.
+	struct Folder final
+	{
+		Folder(
+			const char* name,
+			const std::vector<const char*>& files) :
+			folder(std::filesystem::temp_directory_path() / name)
+		{
+			std::filesystem::remove_all(folder);
+
+			for (const char* file : files)
+			{
+				const std::filesystem::path path = folder / file;
+
+				std::filesystem::create_directories(path.parent_path());
+				std::ofstream(path) << file;
+			};
+		};
+
+		~Folder()
+		{
+			std::filesystem::remove_all(folder);
+		};
+
+		// A file in the folder as the platform names it.
+		std::string Path(const char* file) const
+		{
+			return (folder / file).make_preferred().string();
+		};
+
+		const std::filesystem::path folder;
+	};
+
 	// A project folder of the test's own, holding the files its lines name,
 	// that the log names files from while it lasts.
 	struct Project final
@@ -48,6 +81,7 @@ namespace
 		~Project()
 		{
 			Loom::EditorLog::Get().SetProject("");
+			Loom::EditorLog::Get().SetEngine("");
 			Loom::EditorLog::Get().Clear();
 			Loom::EditorLog::Get().Uninstall();
 
@@ -640,63 +674,138 @@ TEST_SUITE("EditorLog")
 		};
 	};
 
-	TEST_CASE("without a project a file is linked by its whole path")
+	TEST_CASE("a file in the engine is named from the engine's folder, and links to it with its line and column")
 	{
 		const LoomTests::Captured passedOn(std::cerr);
 		const Project project;
-		Loom::EditorLog::Get().SetProject("");
+		const Folder engine("Loom EditorLog Engine", { "Loom WASM/Loom.h" });
+		const std::string header = engine.Path("Loom WASM/Loom.h");
 
-		const std::string path = project.Path("Scripts/Laser.hpp");
-
-		std::cerr << path << "(1,1): error C2059" << std::endl;
-
-		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
-
-		REQUIRE(lines.size() == 1);
-		CHECK(lines[0].text == path + "(1,1): error C2059");
-		REQUIRE(lines[0].links.size() == 1);
-		CHECK(Project::Linked(lines[0], lines[0].links[0]) == path + "(1,1)");
-		CHECK(lines[0].links[0].path == path);
-		CHECK(lines[0].links[0].line == 1);
-		CHECK(lines[0].links[0].column == 1);
-	};
-
-	TEST_CASE("a build error in a file outside the project, such as an engine header, links to it as written")
-	{
-		const LoomTests::Captured passedOn(std::cerr);
-		const Project project;
-		const std::filesystem::path engine = std::filesystem::temp_directory_path() / "Loom EditorLog Engine" / "Loom WASM";
-		const std::string header = (engine / "Loom.h").make_preferred().string();
-
-		std::filesystem::create_directories(engine);
-		std::ofstream(header) << "#pragma once";
+		Loom::EditorLog::Get().SetEngine(engine.folder.string());
 
 		std::cerr << "  " << header << "(1,1): error C1083: Cannot open source file" << std::endl;
 		std::cerr << "  " << header << "(4,2): error C2059 in " << project.Path("Scripts/Laser.hpp") << "(7)" << std::endl;
-		std::cerr << "  " << (engine / "Gone.h").make_preferred().string() << "(1,1): error C1083" << std::endl;
+		std::cerr << "  " << engine.Path("Loom WASM/Gone.h") << "(1,1): error C1083" << std::endl;
 
 		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
 
-		std::filesystem::remove_all(engine.parent_path());
-
 		REQUIRE(lines.size() == 3);
-		CHECK(lines[0].text == "  " + header + "(1,1): error C1083: Cannot open source file");
+		CHECK(lines[0].text == "  Loom WASM/Loom.h(1,1): error C1083: Cannot open source file");
 		REQUIRE(lines[0].links.size() == 1);
-		CHECK(Project::Linked(lines[0], lines[0].links[0]) == header + "(1,1)");
+		CHECK(Project::Linked(lines[0], lines[0].links[0]) == "Loom WASM/Loom.h(1,1)");
 		CHECK(lines[0].links[0].path == header);
 		CHECK(lines[0].links[0].line == 1);
 		CHECK(lines[0].links[0].column == 1);
 
+		CHECK(lines[1].text == "  Loom WASM/Loom.h(4,2): error C2059 in Scripts/Laser.hpp(7)");
 		REQUIRE(lines[1].links.size() == 2);
+		CHECK(Project::Linked(lines[1], lines[1].links[0]) == "Loom WASM/Loom.h(4,2)");
+		CHECK(lines[1].links[0].path == header);
+		CHECK(Project::Linked(lines[1], lines[1].links[1]) == "Scripts/Laser.hpp(7)");
+		CHECK(lines[1].links[1].path == project.Path("Scripts/Laser.hpp"));
 
-		const auto first = std::ranges::min_element(lines[1].links, { }, &Loom::EditorLog::Link::start);
-		const auto second = std::ranges::max_element(lines[1].links, { }, &Loom::EditorLog::Link::start);
-
-		CHECK(Project::Linked(lines[1], *first) == header + "(4,2)");
-		CHECK(Project::Linked(lines[1], *second) == "Scripts/Laser.hpp(7)");
-		CHECK(second->path == project.Path("Scripts/Laser.hpp"));
-
+		CHECK(lines[2].text == "  Loom WASM/Gone.h(1,1): error C1083");
 		CHECK(lines[2].links.empty());
+	};
+
+	TEST_CASE("a project inside the engine names its own files from the project, and the engine's from the engine")
+	{
+		const LoomTests::Captured passedOn(std::cerr);
+		const Project project;
+		const Folder engine("Loom EditorLog Engine", { "Loom WASM/Loom.h" });
+
+		Loom::EditorLog::Get().SetEngine(project.folder.parent_path().string());
+
+		std::cerr << project.Path("Scripts/Laser.hpp") << "(3): warning C4100" << std::endl;
+		std::cerr << engine.Path("Loom WASM/Loom.h") << "(1,1): error C1083" << std::endl;
+
+		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
+
+		REQUIRE(lines.size() == 2);
+		CHECK(lines[0].text == "Scripts/Laser.hpp(3): warning C4100");
+		REQUIRE(lines[0].links.size() == 1);
+		CHECK(lines[0].links[0].path == project.Path("Scripts/Laser.hpp"));
+
+		CHECK(lines[1].text == "Loom EditorLog Engine/Loom WASM/Loom.h(1,1): error C1083");
+		REQUIRE(lines[1].links.size() == 1);
+		CHECK(lines[1].links[0].path == engine.Path("Loom WASM/Loom.h"));
+	};
+
+	TEST_CASE("a file outside the project and the engine is named from the project, climbing out of it")
+	{
+		const LoomTests::Captured passedOn(std::cerr);
+		const Project project;
+		const Folder engine("Loom EditorLog Engine", { "Loom WASM/Loom.h" });
+		const Folder elsewhere("Loom EditorLog Elsewhere", { "Notes/Read Me.txt" });
+		const std::string notes = elsewhere.Path("Notes/Read Me.txt");
+
+		Loom::EditorLog::Get().SetEngine(engine.folder.string());
+
+		std::cerr << "Opened " << notes << "(2)" << std::endl;
+		std::cerr << "Opened '" << notes << "'" << std::endl;
+
+		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
+
+		REQUIRE(lines.size() == 2);
+		CHECK(lines[0].text == "Opened ../Loom EditorLog Elsewhere/Notes/Read Me.txt(2)");
+		REQUIRE(lines[0].links.size() == 1);
+		CHECK(Project::Linked(lines[0], lines[0].links[0]) == "../Loom EditorLog Elsewhere/Notes/Read Me.txt(2)");
+		CHECK(lines[0].links[0].path == notes);
+		CHECK(lines[0].links[0].line == 2);
+
+		CHECK(lines[1].text == "Opened '../Loom EditorLog Elsewhere/Notes/Read Me.txt'");
+		REQUIRE(lines[1].links.size() == 1);
+		CHECK(lines[1].links[0].path == notes);
+	};
+
+	TEST_CASE("without a project a file is named from the engine, and with neither by its name alone")
+	{
+		const LoomTests::Captured passedOn(std::cerr);
+		const Project project;
+		const Folder engine("Loom EditorLog Engine", { "Loom WASM/Loom.h" });
+		const std::string laser = project.Path("Scripts/Laser.hpp");
+
+		Loom::EditorLog::Get().SetEngine(engine.folder.string());
+		Loom::EditorLog::Get().SetProject("");
+
+		std::cerr << laser << "(1,1): error C2059" << std::endl;
+
+		Loom::EditorLog::Get().SetEngine("");
+
+		std::cerr << laser << "(1,1): error C2059" << std::endl;
+
+		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
+
+		REQUIRE(lines.size() == 2);
+		CHECK(lines[0].text == "../Loom EditorLog Tests/Scripts/Laser.hpp(1,1): error C2059");
+		REQUIRE(lines[0].links.size() == 1);
+		CHECK(lines[0].links[0].path == laser);
+		CHECK(lines[0].links[0].line == 1);
+
+		CHECK(lines[1].text == "Laser.hpp(1,1): error C2059");
+		REQUIRE(lines[1].links.size() == 1);
+		CHECK(Project::Linked(lines[1], lines[1].links[0]) == "Laser.hpp(1,1)");
+		CHECK(lines[1].links[0].path == laser);
+	};
+
+	TEST_CASE("no line naming a folder in the engine or the project shows where on disk it is")
+	{
+		const LoomTests::Captured passedOn(std::cerr);
+		const Project project;
+		const Folder engine("Loom EditorLog Engine", { "Loom WASM/Loom.h" });
+
+		Loom::EditorLog::Get().SetEngine(engine.folder.string());
+
+		std::cerr << "Watching " << project.Path("Scripts") << " for changes" << std::endl;
+		std::cerr << "Building " << engine.Path("Loom WASM") << std::endl;
+		std::cerr << "Loading " << engine.folder.generic_string() << "/Loom WASM/Loom.h" << std::endl;
+
+		const std::vector<Loom::EditorLog::Line> lines = Project::Lines();
+
+		REQUIRE(lines.size() == 3);
+		CHECK(lines[0].text == "Watching Scripts for changes");
+		CHECK(lines[1].text == "Building Loom WASM");
+		CHECK(lines[2].text == "Loading Loom WASM/Loom.h");
 	};
 
 	#pragma endregion

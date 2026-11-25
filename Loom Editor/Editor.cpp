@@ -861,6 +861,7 @@ namespace Loom
 		m_dialogs(std::make_unique<EditorFileDialogs>())
 	{
 		EditorLog::Get().Install();
+		EditorLog::Get().SetEngine(ProjectTemplate::EngineRoot());
 
 
 		// The editor draws into its own viewport, and the play controls own updating.
