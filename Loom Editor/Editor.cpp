@@ -5220,6 +5220,10 @@ namespace Loom
 				changed = DrawAssetListField(field);
 				break;
 
+			case FieldType::FileBacked:
+				changed = DrawFileBackedField(objects, i);
+				break;
+
 			case FieldType::State:
 				changed = StateMachineMonitor::DrawStateField(*(StateReference*)field.data);
 				break;

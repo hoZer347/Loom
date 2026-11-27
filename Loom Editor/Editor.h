@@ -533,6 +533,15 @@ namespace Loom
 		// Takes such a file dragged onto it. Whether it changed.
 		bool DrawAssetField(const SerializedField& field);
 
+		// The same for a path held somewhere other than the field's data.
+		bool DrawAssetField(const SerializedField& field, std::string& path);
+
+		// A FileBacked field: its path as an Asset field of its extensions, and
+		// under it a Save that writes the value to the file and a Load that reads
+		// it back, for each of the objects. Save waits for a path. Whether Load
+		// changed the value, which an edit as any other.
+		bool DrawFileBackedField(const std::vector<LoomObject*>& objects, size_t index);
+
 		// An AssetList field: one Asset field per file, each with a button that
 		// takes it out, under the label's column, and a button that adds one.
 		bool DrawAssetListField(const SerializedField& field);
