@@ -515,6 +515,7 @@ namespace Loom
 			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 			vkBeginCommandBuffer(frame.command, &begin);
 
+			frame.acquireWaited = false;
 			m_recording = true;
 			m_rendering = false;
 			m_stack.assign(1, WINDOW);
@@ -564,9 +565,13 @@ namespace Loom
 
 			if (m_haveImage)
 			{
-				submit.waitSemaphoreCount = 1;
-				submit.pWaitSemaphores = &frame.acquired;
-				submit.pWaitDstStageMask = &wait;
+				if (!frame.acquireWaited)
+				{
+					submit.waitSemaphoreCount = 1;
+					submit.pWaitSemaphores = &frame.acquired;
+					submit.pWaitDstStageMask = &wait;
+				};
+
 				submit.signalSemaphoreCount = 1;
 				submit.pSignalSemaphores = &m_rendered[m_imageIndex];
 			};
@@ -822,6 +827,9 @@ namespace Loom
 
 			if (!CreateBuffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, staging, memory, &mapped))
 				return data;
+
+			if (m_recording)
+				FlushFrame();
 
 			Immediately([&](VkCommandBuffer command)
 			{
@@ -1594,6 +1602,9 @@ namespace Loom
 			VkFence fence = VK_NULL_HANDLE;
 			VkSemaphore acquired = VK_NULL_HANDLE;
 
+			// A flush inside the frame has submitted a wait on acquired already.
+			bool acquireWaited = false;
+
 			std::vector<Chunk> chunks;
 			size_t chunkIndex = 0;
 
@@ -2173,6 +2184,40 @@ namespace Loom
 		VkCommandBuffer Command() const
 		{
 			return m_frames[m_frameIndex].command;
+		};
+
+		// Submits what the frame has recorded and waits for it, so a synchronous read sees it.
+		// Recording carries on in the same command buffer, reset; a later pass loads what was drawn.
+		void FlushFrame()
+		{
+			Frame& frame = m_frames[m_frameIndex];
+			const VkCommandBuffer command = frame.command;
+
+			EndRendering();
+			vkEndCommandBuffer(command);
+
+			const VkPipelineStageFlags wait = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+
+			VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			submit.commandBufferCount = 1;
+			submit.pCommandBuffers = &command;
+
+			if (m_haveImage && !frame.acquireWaited)
+			{
+				submit.waitSemaphoreCount = 1;
+				submit.pWaitSemaphores = &frame.acquired;
+				submit.pWaitDstStageMask = &wait;
+				frame.acquireWaited = true;
+			};
+
+			Succeeded(vkQueueSubmit(m_queue, 1, &submit, VK_NULL_HANDLE), "flushing the frame");
+			vkQueueWaitIdle(m_queue);
+
+			vkResetCommandPool(m_device, frame.pool, 0);
+
+			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+			vkBeginCommandBuffer(command, &begin);
 		};
 
 		Pending* PendingOf(uint32_t target)
