@@ -61,6 +61,9 @@ namespace Loom
 
 			// Runs the call that submits a host's dock space, for the app's tab padding.
 			Padded padded;
+
+			// Brings a host's platform window to the front, restoring it when minimised.
+			std::function<void(ImGuiViewport&)> raise;
 		};
 
 		struct Host
@@ -94,6 +97,9 @@ namespace Loom
 		void UpdatePlatformWindows();
 
 		std::vector<Host> Hosts() const;
+
+		// Brings the OS window of the host holding the named window to the front. False when no host holds it.
+		static bool Raise(const std::string& windowName);
 
 		// Strip height at the current style.
 		static float StripHeight();

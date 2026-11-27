@@ -56,6 +56,7 @@ namespace
 	std::vector<ImGuiID> framed_ids;
 	std::vector<ImGuiID> unframed_ids;
 	std::vector<ImGuiID> button_ids;
+	std::vector<ImGuiID> raised_ids;
 	ImVec2 strip_min{ };
 	ImVec2 strip_max{ };
 
@@ -190,6 +191,11 @@ namespace
 			return viewport.ID == close_viewport;
 		};
 
+		hooks.raise = [](ImGuiViewport& viewport)
+		{
+			raised_ids.push_back(viewport.ID);
+		};
+
 		hooks.padded = [](const std::function<void()>& submit)
 		{
 			++padded;
@@ -229,6 +235,7 @@ namespace
 			framed_ids.clear();
 			unframed_ids.clear();
 			button_ids.clear();
+			raised_ids.clear();
 
 			ImGuiIO& io = ImGui::GetIO();
 			io.IniFilename = options.iniFile;
@@ -537,12 +544,45 @@ TEST_CASE("the GLFW hooks fill in every hook but the padding, which is the app's
 	CHECK(static_cast<bool>(hooks.frame));
 	CHECK(static_cast<bool>(hooks.unframe));
 	CHECK(static_cast<bool>(hooks.buttons));
+	CHECK(static_cast<bool>(hooks.raise));
 	CHECK_FALSE(static_cast<bool>(hooks.padded));
 }
 
 #pragma endregion
 
 #pragma region Adoption
+
+TEST_CASE("raising a tab a host holds brings the host's window to the front, and a tab in the main window raises nothing")
+{
+	Tabs tabs;
+
+	const TabWindows::Host host = Adopted(tabs);
+
+	tabs.Frames(2);
+
+	const ImGuiViewportP* const viewport = HostViewport(host);
+
+	REQUIRE(viewport != nullptr);
+	CHECK(TabWindows::Raise(first_tab));
+	CHECK(raised_ids == std::vector<ImGuiID>{ viewport->ID });
+
+	CHECK_FALSE(TabWindows::Raise(second_tab));
+	CHECK_FALSE(TabWindows::Raise(loose_window));
+	CHECK(raised_ids.size() == 1);
+}
+
+TEST_CASE("raising a tab with no tab windows installed does nothing")
+{
+	Options options;
+	options.install = false;
+
+	Tabs tabs(options);
+
+	tabs.Frames(2);
+
+	CHECK_FALSE(TabWindows::Raise(first_tab));
+	CHECK(raised_ids.empty());
+}
 
 TEST_CASE("a docked tab let go outside the main window is adopted into a host holding its own dock space")
 {

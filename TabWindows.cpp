@@ -112,6 +112,16 @@ namespace Loom
 			return found->second->DrawButtons(static_cast<GLFWwindow*>(viewport.PlatformHandle), min, max, min.x);
 		};
 
+		hooks.raise = [](ImGuiViewport& viewport)
+		{
+			GLFWwindow* const window = static_cast<GLFWwindow*>(viewport.PlatformHandle);
+
+			if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) == GLFW_TRUE)
+				glfwRestoreWindow(window);
+
+			glfwFocusWindow(window);
+		};
+
 		return hooks;
 	};
 
@@ -127,6 +137,28 @@ namespace Loom
 	ImGuiID TabWindows::HostDockSpace(const ImGuiID tag)
 	{
 		return ImHashStr(space_name, 0, ImHashStr(HostName(tag).c_str()));
+	};
+
+	bool TabWindows::Raise(const std::string& windowName)
+	{
+		if (s_active == nullptr
+			|| !s_active->m_hooks.raise)
+			return false;
+
+		const ImGuiWindow* const window = ImGui::FindWindowByName(windowName.c_str());
+
+		if (window == nullptr
+			|| window->Viewport == nullptr
+			|| window->Viewport->PlatformHandle == nullptr)
+			return false;
+
+		const ImGuiID viewport = window->Viewport->ID;
+		const bool hosted = std::ranges::any_of(s_active->m_entries, [viewport](const Entry& entry) { return entry.host.windowId == viewport; });
+
+		if (hosted)
+			s_active->m_hooks.raise(*window->Viewport);
+
+		return hosted;
 	};
 
 	float TabWindows::StripHeight()
