@@ -160,5 +160,6 @@ namespace Loom
 		bool m_selecting = false;
 		size_t m_hovered = 0;
 		bool m_stick = true;
+		bool m_widgetResized = false;
 	};
 };

@@ -603,8 +603,11 @@ namespace Loom
 			ImGui::PopID();
 			ImGui::SetCursorScreenPos(cursor);
 
-			if (used > 0)
+			if (used > 0 && used != m_laid[index].widgetHeight)
+			{
 				m_laid[index].widgetHeight = used;
+				m_widgetResized = true;
+			};
 
 			return;
 		};
@@ -661,7 +664,7 @@ namespace Loom
 		const float width = ImGui::GetContentRegionAvail().x;
 		const ImVec2 origin = ImGui::GetCursorScreenPos();
 
-		const float end = Relay(width);
+		const float laidEnd = Relay(width);
 
 		const float scroll = ImGui::GetScrollY();
 		const float bottom = scroll + ImGui::GetWindowHeight();
@@ -671,9 +674,13 @@ namespace Loom
 		const auto first = std::upper_bound(m_laid.begin(), m_laid.end(), scroll,
 			[](float y, const Laid& laid) { return y < laid.top; });
 
+		m_widgetResized = false;
+
 		for (size_t index = first == m_laid.begin() ? 0 : (size_t)(first - m_laid.begin()) - 1;
 			index < m_laid.size() && m_laid[index].top <= bottom; index++)
 			DrawBlock(index, origin, width);
+
+		const float end = m_widgetResized ? Relay(width) : laidEnd;
 
 		const float line = ImGui::GetTextLineHeightWithSpacing();
 

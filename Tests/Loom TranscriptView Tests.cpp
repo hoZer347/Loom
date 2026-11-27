@@ -35,6 +35,9 @@ namespace
 	constexpr float stick_slack = 4;
 	constexpr float lead_width = 40;
 	constexpr float pad_height = 10;
+	constexpr float widget_height = 90;
+	constexpr float grown_height = 300;
+	constexpr float row_gap = 10;
 
 	struct Item final
 	{
@@ -48,6 +51,7 @@ namespace
 		bool hidden = false;
 		float lead = 0;
 		float pad = 0;
+		float tall = 0;
 		uint32_t revision = 0;
 	};
 
@@ -95,6 +99,22 @@ namespace
 
 		void Activate(size_t index) override { activated.push_back(index); };
 
+		float DrawWidget(
+			size_t index,
+			ImVec2 at,
+			float width) override
+		{
+			const Item& line = lines[index];
+
+			widgets.push_back({ index, at });
+			widgetWidth = width;
+
+			if (ImGui::Button(line.text.c_str(), { width, line.tall }))
+				pressed.push_back(index);
+
+			return line.tall;
+		};
+
 		void DrawLead(
 			size_t index,
 			ImVec2 at) const override
@@ -122,6 +142,9 @@ namespace
 		std::vector<Item> lines;
 		std::vector<size_t> toggled;
 		std::vector<size_t> activated;
+		std::vector<size_t> pressed;
+		std::vector<Lead> widgets;
+		float widgetWidth = 0;
 		mutable std::vector<Lead> leads;
 	};
 
@@ -675,6 +698,113 @@ TEST_SUITE("Loom TranscriptView")
 		CHECK(leads[1].index == 3);
 		CHECK(leads[1].at.x == doctest::Approx(origin.x));
 		CHECK(leads[1].at.y > origin.y + view.Line());
+	};
+
+	#pragma endregion
+
+	#pragma region Widget rows
+
+	TEST_CASE("the source draws a widget row whole, at its top left and the full width")
+	{
+		View view;
+		view.rows.Add(Kind::Plain, "alpha");
+		view.rows.Add(Kind::Widget, "Card").tall = widget_height;
+		view.Frames(settle_frames);
+
+		view.rows.widgets.clear();
+		view.Frames(1);
+
+		REQUIRE(view.rows.widgets.size() == 1);
+		CHECK(view.rows.widgets[0].index == 1);
+		CHECK(view.rows.widgets[0].at.x == doctest::Approx(view.At({ 0, 0 }).x));
+		CHECK(view.rows.widgets[0].at.y > view.At({ 0, 0 }).y);
+		CHECK(view.rows.widgetWidth > 0);
+		CHECK(view.Leads().size() == 1);
+	};
+
+	TEST_CASE("the height a widget row used pushes the rows after it down, and follows it when it changes")
+	{
+		View view;
+		Item& card = view.rows.Add(Kind::Widget, "Card");
+		card.tall = widget_height;
+		view.rows.Add(Kind::Plain, "beta");
+		view.Frames(settle_frames);
+
+		const ImVec2 below = view.At({ 1, widget_height + row_gap + view.Line() / 2 });
+		view.ClickAt(below);
+		view.Copy();
+		CHECK(view.Clipboard() == "beta");
+
+		view.rows.lines[0].tall = grown_height;
+		view.Frames(settle_frames);
+		view.Clipboard() = untouched;
+		view.ClickAt(below);
+		view.Copy();
+		CHECK(view.Clipboard() == untouched);
+
+		view.ClickAt(view.At({ 1, grown_height + row_gap + view.Line() / 2 }));
+		view.Copy();
+		CHECK(view.Clipboard() == "beta");
+	};
+
+	TEST_CASE("a click on a widget row reaches its items and starts no selection or copy")
+	{
+		View view;
+		view.rows.Add(Kind::Widget, "Card").tall = widget_height;
+		view.Frames(settle_frames);
+
+		view.ClickAt(view.At({ widget_height / 2, widget_height / 2 }));
+		view.Copy();
+
+		CHECK(view.rows.pressed == std::vector<size_t>{ 0 });
+		CHECK(view.Clipboard() == untouched);
+		CHECK(view.rows.activated.empty());
+		CHECK(view.rows.toggled.empty());
+	};
+
+	TEST_CASE("a drag across a widget row copies the rows around it and leaves it out")
+	{
+		View view;
+		view.rows.Add(Kind::Plain, "alpha");
+		view.rows.Add(Kind::Widget, "Card").tall = widget_height;
+		view.rows.Add(Kind::Plain, "beta");
+		view.Frames(settle_frames);
+
+		view.DragFrom(view.At({ 1, 1 }), view.Corner());
+		view.Copy();
+
+		CHECK(view.Clipboard() == "alpha\n\nbeta");
+	};
+
+	TEST_CASE("a hidden widget row is not drawn and takes no room")
+	{
+		View view;
+		Item& card = view.rows.Add(Kind::Widget, "Card");
+		card.tall = widget_height;
+		card.hidden = true;
+		view.rows.Add(Kind::Plain, "beta");
+		view.Frames(settle_frames);
+
+		view.rows.widgets.clear();
+		view.ClickAt(view.At({ 1, 1 }));
+		view.Copy();
+
+		CHECK(view.rows.widgets.empty());
+		CHECK(view.Clipboard() == "beta");
+	};
+
+	TEST_CASE("a widget row growing at the bottom keeps the view following")
+	{
+		View view;
+		view.AddRows(long_rows);
+		view.rows.Add(Kind::Widget, "Card").tall = widget_height;
+		view.Frames(settle_frames);
+		REQUIRE(view.Following());
+
+		view.rows.lines.back().tall = grown_height;
+		view.Frames(settle_frames);
+
+		CHECK(view.Following());
 	};
 
 	#pragma endregion
