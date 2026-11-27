@@ -538,8 +538,8 @@ namespace Loom
 
 		// A FileBacked field: its path as an Asset field of its extensions, and
 		// under it a Save that writes the value to the file and a Load that reads
-		// it back, for each of the objects. Save waits for a path. Whether Load
-		// changed the value, which an edit as any other.
+		// it back, for each of the objects. Save waits for a path. Returns
+		// whether Load changed the value, which counts as an edit.
 		bool DrawFileBackedField(const std::vector<LoomObject*>& objects, size_t index);
 
 		// An AssetList field: one Asset field per file, each with a button that
