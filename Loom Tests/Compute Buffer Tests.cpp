@@ -13,7 +13,7 @@
 #include <vector>
 
 
-// The web's backends run in the browser suite, which needs WebGPU.
+// The web's WebGL2 has no compute.
 #ifndef __EMSCRIPTEN__
 namespace
 {

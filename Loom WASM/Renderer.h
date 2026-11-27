@@ -21,7 +21,7 @@ struct ImDrawData;
 
 namespace Loom
 {
-	enum class Backend { OpenGL, Vulkan, WebGPU };
+	enum class Backend { OpenGL, Vulkan };
 
 	// Which faces a draw leaves out: those wound counter-clockwise on screen
 	// (Front), or clockwise (Back).
@@ -90,10 +90,10 @@ namespace Loom
 	/**
 	* Loom::Renderer
 	* - The graphics API behind everything the engine draws, picked once when
-	*   the Engine opens its window (Engine::backend). Desktop builds run on
-	*   Vulkan or OpenGL, and the web on WebGPU or WebGL2
-	* - Compute runs the same GLSL everywhere it is supported, which is every
-	*   backend but WebGL2 and a desktop GL older than 4.3
+	*   the Engine opens its window (Engine::backend). OpenGL is the only one on
+	*   the web; desktop builds can also run on Vulkan
+	* - Compute runs the same GLSL on Vulkan and on a desktop GL of 4.3 or
+	*   later. WebGL2 has none
 	* - Behaves like GL whichever is underneath: shaders are the same GLSL with
 	*   loose uniforms, clip space is GL's, and a target reads back bottom row
 	*   first. A scene, a script or a shader cannot tell which it is running on
@@ -128,7 +128,7 @@ namespace Loom
 		#pragma region Window
 
 		// Takes the window over. False when the API cannot run on it, which for
-		// Vulkan or WebGPU means the Engine falls back to OpenGL.
+		// Vulkan means the Engine falls back to OpenGL.
 		virtual bool Attach(GLFWwindow* window) = 0;
 
 		#pragma endregion
