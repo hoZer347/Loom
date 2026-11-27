@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include "EditorMcp.h"
 #include "McpRelay.h"
 
 #include <atomic>
@@ -31,7 +32,17 @@ namespace
 	};
 
 	// Away from the editor's own, so that an open editor is not in the test.
-	constexpr unsigned short shared_port = 47899;
+	constexpr unsigned short shared_port = Loom::EditorMcp::default_port + 1;
+
+	// The ports WSL's mirrored networking can reserve for its guest while it runs, which no Windows
+	// process can then listen on: 4096 from a start of 56905 less a multiple of 1365, never under 1024.
+	constexpr unsigned short lowest_wsl_reserved = 2305;
+	constexpr unsigned short highest_wsl_reserved = 61000;
+
+	bool WslCanReserve(unsigned short port)
+	{
+		return port >= lowest_wsl_reserved && port <= highest_wsl_reserved;
+	};
 
 	// Longer than the relay takes to notice the shared port is free.
 	constexpr std::chrono::seconds take_over_limit{ 5 };
@@ -111,6 +122,12 @@ namespace
 
 TEST_SUITE("McpRelay")
 {
+	TEST_CASE("the editor's port and the tests' are ones WSL never reserves")
+	{
+		CHECK_FALSE(WslCanReserve(Loom::EditorMcp::default_port));
+		CHECK_FALSE(WslCanReserve(shared_port));
+	};
+
 	TEST_CASE("one editor answers on the shared port and on its own, and needs no editor argument")
 	{
 		const auto editor = Editor("A");
