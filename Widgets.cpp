@@ -209,4 +209,137 @@ namespace Loom
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTextLineHeight() * inset);
 		ImGui::TextUnformatted(name);
 	};
+
+	namespace
+	{
+		constexpr float ChoicesMaxLines = 8;
+		constexpr float ToneIdle = 0.35f;
+		constexpr float ToneHover = 0.55f;
+		constexpr float TonePress = 0.75f;
+		constexpr float ToneFrame = 0.9f;
+		constexpr float HintAlpha = 0.5f;
+		constexpr float ToneBorder = 1.0f;
+
+		int ResizeText(ImGuiInputTextCallbackData* const data)
+		{
+			if (data->EventFlag == ImGuiInputTextFlags_CallbackResize)
+			{
+				std::string& text = *(std::string*)data->UserData;
+
+				text.resize((size_t)data->BufTextLen);
+				data->Buf = text.data();
+			};
+
+			return 0;
+		};
+
+		ImVec4 Tinted(
+			const ImVec4& tone,
+			const float strength)
+		{
+			return { tone.x, tone.y, tone.z, strength };
+		};
+	};
+
+	bool Widgets::Choices(
+		const char* const id,
+		const std::vector<std::string>& options,
+		const bool multiple,
+		Choice& choice,
+		const float width,
+		const char* const hint)
+	{
+		bool changed = choice.ticked.size() != options.size();
+
+		choice.ticked.resize(options.size());
+		ImGui::PushID(id);
+
+		for (size_t index = 0; index < options.size(); ++index)
+		{
+			ImGui::PushID((int)index);
+
+			bool ticked = choice.ticked[index];
+
+			if (multiple)
+			{
+				if (ImGui::Checkbox(options[index].c_str(), &ticked))
+				{
+					choice.ticked[index] = ticked;
+					changed = true;
+				};
+			}
+			else if (ImGui::RadioButton(options[index].c_str(), ticked))
+			{
+				choice.ticked.assign(options.size(), false);
+				choice.ticked[index] = !ticked;
+				changed = true;
+			};
+
+			ImGui::PopID();
+		};
+
+		const ImGuiStyle& style = ImGui::GetStyle();
+		const float line = ImGui::GetTextLineHeight();
+		const float wrap = std::max(width - style.FramePadding.x * 2, 1.0f);
+		const float wrapped = choice.text.empty() ? line : ImGui::CalcTextSize(choice.text.c_str(), nullptr, false, wrap).y;
+		const float lines = std::clamp(std::ceil(wrapped / line), 1.0f, ChoicesMaxLines);
+		const float height = lines * line + style.FramePadding.y * 2;
+
+		changed |= ImGui::InputTextMultiline(
+			"##text",
+			choice.text.data(),
+			choice.text.capacity() + 1,
+			{ width, height },
+			ImGuiInputTextFlags_WordWrap | ImGuiInputTextFlags_CallbackResize,
+			ResizeText,
+			&choice.text);
+
+		if (choice.text.empty() && hint != nullptr && !ImGui::IsItemActive())
+			ImGui::GetWindowDrawList()->AddText(
+				{ ImGui::GetItemRectMin().x + style.FramePadding.x, ImGui::GetItemRectMin().y + style.FramePadding.y },
+				ImGui::GetColorU32(ImGuiCol_Text, HintAlpha),
+				hint);
+
+		ImGui::PopID();
+		return changed;
+	};
+
+	bool Widgets::Answered(const Choice& choice)
+	{
+		return std::ranges::any_of(choice.ticked, [](const bool ticked) { return ticked; })
+			|| choice.text.find_first_not_of(" \t\r\n") != std::string::npos;
+	};
+
+	std::vector<std::string> Widgets::Chosen(
+		const std::vector<std::string>& options,
+		const Choice& choice)
+	{
+		std::vector<std::string> chosen;
+
+		for (size_t index = 0; index < options.size() && index < choice.ticked.size(); ++index)
+			if (choice.ticked[index])
+				chosen.push_back(options[index]);
+
+		return chosen;
+	};
+
+	bool Widgets::ToneButton(
+		const char* const label,
+		const ImVec4& tone,
+		const bool enabled)
+	{
+		ImGui::BeginDisabled(!enabled);
+		ImGui::PushStyleColor(ImGuiCol_Button, Tinted(tone, ToneIdle));
+		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Tinted(tone, ToneHover));
+		ImGui::PushStyleColor(ImGuiCol_ButtonActive, Tinted(tone, TonePress));
+		ImGui::PushStyleColor(ImGuiCol_Border, Tinted(tone, ToneFrame));
+		ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, ToneBorder);
+
+		const bool pressed = ImGui::Button(label);
+
+		ImGui::PopStyleVar();
+		ImGui::PopStyleColor(4);
+		ImGui::EndDisabled();
+		return pressed && enabled;
+	};
 };

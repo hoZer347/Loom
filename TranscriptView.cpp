@@ -54,6 +54,11 @@ namespace Loom
 			};
 		};
 
+		bool IsWidget(const Row& row)
+		{
+			return row.kind == Row::Kind::Widget;
+		};
+
 		bool IsFolding(const Row& row)
 		{
 			return row.kind == Row::Kind::Folding;
@@ -130,7 +135,16 @@ namespace Loom
 				laid.kind = row.kind;
 			};
 
-			if (laid.width != width
+			if (IsWidget(row))
+			{
+				if (laid.widgetHeight <= 0)
+					laid.widgetHeight = line;
+
+				laid.width = width;
+				laid.hidden = row.hidden;
+				laid.height = row.hidden ? 0 : laid.widgetHeight;
+			}
+			else if (laid.width != width
 				|| laid.revision != row.revision
 				|| laid.open != row.open
 				|| laid.hidden != row.hidden
@@ -259,6 +273,9 @@ namespace Loom
 			if (row.hidden)
 				continue;
 
+			if (IsWidget(row))
+				continue;
+
 			if (!IsFolding(row))
 				append(row.text, SelectedIn(index, Part::Body, row.text.size()));
 			else if (row.open)
@@ -277,6 +294,10 @@ namespace Loom
 		else if (m_hovered < m_source->Count())
 		{
 			const Row row = m_source->At(m_hovered);
+
+			if (IsWidget(row))
+				return;
+
 			const std::string_view copied = IsFolding(row) && row.open ? row.detail : row.text;
 
 			ImGui::SetClipboardText(std::string(copied).c_str());
@@ -318,6 +339,9 @@ namespace Loom
 		const Laid& laid = m_laid[index];
 		const float line = ImGui::GetTextLineHeightWithSpacing();
 
+		if (IsWidget(row))
+			return { index, Part::Body, 0 };
+
 		if (IsFolding(row))
 		{
 			if (!row.open)
@@ -347,7 +371,7 @@ namespace Loom
 
 		const Row row = m_source->At(index);
 
-		if (!row.link)
+		if (!row.link || IsWidget(row))
 			return false;
 
 		const ImVec2 offset = BodyOffset(row);
@@ -365,7 +389,9 @@ namespace Loom
 		{
 			m_hovered = BlockAt(point.y);
 
-			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+			const bool onWidget = m_hovered < m_source->Count() && IsWidget(m_source->At(m_hovered));
+
+			if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !onWidget)
 			{
 				m_anchor = m_focus = CaretAt(point);
 				m_selecting = true;
@@ -564,6 +590,24 @@ namespace Loom
 
 		if (row.hidden)
 			return;
+
+		if (IsWidget(row))
+		{
+			const ImVec2 cursor = ImGui::GetCursorScreenPos();
+
+			ImGui::SetCursorScreenPos(at);
+			ImGui::PushID((int)index);
+
+			const float used = m_source->DrawWidget(index, at, width);
+
+			ImGui::PopID();
+			ImGui::SetCursorScreenPos(cursor);
+
+			if (used > 0)
+				m_laid[index].widgetHeight = used;
+
+			return;
+		};
 
 		if (IsFolding(row))
 		{

@@ -85,5 +85,37 @@ namespace Loom
 			const char* name,
 			float inset,
 			float tint);
+
+		// What a person picked from a list of options and wrote beside them.
+		struct Choice final
+		{
+			std::vector<bool> ticked;
+			std::string text;
+		};
+
+		// Options as radio-style ticks when single (one at most, clicking the ticked one unticks it) or check boxes when
+		// multiple, then a word-wrapped text box width wide that grows with its lines up to a cap. hint shows in it while empty.
+		// Resizes choice.ticked to options. True when anything changed.
+		bool Choices(
+			const char* id,
+			const std::vector<std::string>& options,
+			bool multiple,
+			Choice& choice,
+			float width,
+			const char* hint);
+
+		// Any tick or non-blank text.
+		bool Answered(const Choice& choice);
+
+		// The ticked options, in order.
+		std::vector<std::string> Chosen(
+			const std::vector<std::string>& options,
+			const Choice& choice);
+
+		// A framed button tinted with tone, that looks disabled and cannot be pressed when not enabled. True when pressed.
+		bool ToneButton(
+			const char* label,
+			const ImVec4& tone,
+			bool enabled);
 	};
 };

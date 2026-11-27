@@ -34,6 +34,8 @@ namespace Loom
 				Markdown,
 				Plain,
 				Folding,
+				// Drawn whole by the source with ImGui items: not selected, copied or linked, and its text is not laid out.
+				Widget,
 			};
 
 			Kind kind = Kind::Plain;
@@ -70,6 +72,8 @@ namespace Loom
 			virtual void Activate(size_t index) = 0;
 			// Draws in front of the body of a row shown that is not folding, at its top left, in the room its lead and pad leave.
 			virtual void DrawLead(size_t index, ImVec2 at) const { };
+			// Draws a widget row at screen position at, width wide, and returns the height it used.
+			virtual float DrawWidget(size_t index, ImVec2 at, float width) { return 0; };
 		};
 
 		// Lays out and draws the rows in a child window leaving footer below it. Working shows a moving label after the last row.
@@ -112,6 +116,7 @@ namespace Loom
 			bool hidden = false;
 			float lead = 0;
 			float pad = 0;
+			float widgetHeight = 0;
 			TextLayout::Layout body;
 			TextLayout::Layout detail;
 			std::vector<TextLayout::Paragraph> paragraphs;
