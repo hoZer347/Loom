@@ -45,7 +45,7 @@ namespace Loom
 
 		// What a shader file compiles to: its stages with the engine's
 		// sections added as its settings ask, and the shadow pass's stages,
-		// empty unless shadows are on.
+		// empty unless shadows are on. A compute shader has compute alone.
 		struct Stages
 		{
 			ShaderSettings settings;
@@ -53,12 +53,14 @@ namespace Loom
 			std::string fragment;
 			std::string shadowVertex;
 			std::string shadowFragment;
+			std::string compute;
 		};
 
 		// Throws std::runtime_error at a setting it does not know, a stage the
-		// sections it asks for have nothing to add to, or a PIXEL PASS
-		// section. preVertex is a PreVertex's code, run in front of the vertex
-		// stage and the shadow pass's.
+		// sections it asks for have nothing to add to, a PIXEL PASS section, or
+		// a COMPUTE section beside a VERTEX or FRAGMENT one. preVertex is a
+		// PreVertex's code, run in front of the vertex stage and the shadow
+		// pass's.
 		static Stages Assemble(const std::string& source, const std::string& preVertex = { });
 
 		// What a pixel shader file compiles to: one quad over the view, and the
@@ -149,6 +151,10 @@ namespace Loom
 		std::vector<ShaderVariable> variables;
 		ShaderSettings settings;
 
+		// Whether id is a compute program, which Renderer::Dispatch runs.
+		// Declared before id, which is what fills it in.
+		bool compute = false;
+
 		// The program the light draws the shadow map with, or 0 when shadows
 		// are off. Declared before id, which is what fills it in.
 		uint32_t shadow_id = 0;
@@ -199,6 +205,7 @@ namespace Loom
 			uint32_t shadowInstanced = 0;
 			uint32_t skinned = 0;
 			uint32_t shadowSkinned = 0;
+			bool compute = false;
 			ShaderSettings settings;
 			std::string vertex;
 			std::string skinnedVertex;
