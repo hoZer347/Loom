@@ -411,6 +411,39 @@ TEST_SUITE("Compute Buffers")
 		});
 	};
 
+	TEST_CASE("ReadBufferNow inside a frame waits for what the frame recorded, and the frame still draws after it")
+	{
+		OnEachBackend([](Gpu& gpu)
+		{
+			Loom::Renderer& renderer = *gpu.renderer;
+			const uint32_t program = renderer.CreateComputeProgram("double", DOUBLE);
+			const uint32_t buffer = renderer.CreateBuffer(VALUES.size() * sizeof(uint32_t));
+			renderer.SetBuffer(program, "Values", buffer);
+			renderer.SetUniform(program, "u_add", Loom::UniformType::UInt, &ADD);
+
+			std::vector<uint32_t> set;
+			std::vector<uint32_t> dispatched;
+
+			const std::vector<uint8_t> pixel = gpu.Capture([&]()
+			{
+				renderer.SetBufferData(buffer, VALUES.data(), VALUES.size() * sizeof(uint32_t));
+				set = Words(renderer.ReadBufferNow(buffer));
+
+				renderer.Dispatch(program, 1, 1, 1);
+				dispatched = Words(renderer.ReadBufferNow(buffer));
+
+				renderer.Clear(GREEN, true);
+			});
+
+			CHECK(set == VALUES);
+			CHECK(dispatched == Doubled());
+			CHECK(Near(pixel, 0, FULL, 0));
+
+			renderer.DestroyBuffer(buffer);
+			renderer.DeleteProgram(program);
+		});
+	};
+
 	TEST_CASE("ReadBufferNow sees data set after the last dispatch, and only the range written changes")
 	{
 		OnEachBackend([](Gpu& gpu)
