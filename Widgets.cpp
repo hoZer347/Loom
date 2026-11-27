@@ -1,6 +1,7 @@
 #include "Widgets.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cmath>
@@ -194,6 +195,17 @@ namespace Loom
 		};
 	};
 
+	void Widgets::PushRowSpan()
+	{
+		const ImDrawList& draw = *ImGui::GetWindowDrawList();
+		ImGui::PushClipRect(draw.GetClipRectMin(), { ImGui::GetCurrentTable()->InnerClipRect.Max.x, draw.GetClipRectMax().y }, false);
+	};
+
+	void Widgets::PopRowSpan()
+	{
+		ImGui::PopClipRect();
+	};
+
 	void Widgets::SectionRow(
 		const char* const name,
 		const float inset,
@@ -207,7 +219,9 @@ namespace Loom
 		ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg1, ImGui::GetColorU32(ImGuiCol_Header, tint));
 		ImGui::TableSetColumnIndex(0);
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetTextLineHeight() * inset);
+		PushRowSpan();
 		ImGui::TextUnformatted(name);
+		PopRowSpan();
 	};
 
 	namespace

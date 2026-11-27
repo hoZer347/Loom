@@ -68,6 +68,41 @@ namespace
 		return { sum.x / (float)count, sum.y / (float)count };
 	};
 
+	struct Spill final
+	{
+		int drawn = 0;
+		bool clipped = false;
+	};
+
+	Spill SpillPast(
+		const ImDrawList& list,
+		const float edge,
+		const ImRect& area)
+	{
+		const ImVec2 white = ImGui::GetFontTexUvWhitePixel();
+		Spill spill;
+
+		for (const ImDrawCmd& command : list.CmdBuffer)
+			for (unsigned int index = command.IdxOffset; index < command.IdxOffset + command.ElemCount; ++index)
+			{
+				const ImDrawVert& vertex = list.VtxBuffer[(int)(list.IdxBuffer[(int)index] + command.VtxOffset)];
+
+				if (vertex.uv.x == white.x
+					&& vertex.uv.y == white.y)
+					continue;
+
+				if (vertex.pos.x <= edge
+					|| vertex.pos.y < area.Min.y
+					|| vertex.pos.y > area.Max.y)
+					continue;
+
+				++spill.drawn;
+				spill.clipped = spill.clipped || vertex.pos.x > command.ClipRect.z;
+			};
+
+		return spill;
+	};
+
 	struct Harness final
 	{
 		Harness()
@@ -402,6 +437,36 @@ TEST_SUITE("Loom Widgets")
 		CHECK(nameStart == doctest::Approx(cellStart + line * inset));
 		CHECK(behind == solid);
 		CHECK(across == tinted);
+	};
+
+	TEST_CASE("a section row's name runs on past a cell too narrow for it")
+	{
+		constexpr float inset = 0.3f;
+		constexpr float tint = 0.35f;
+		constexpr int columns = 2;
+		constexpr float narrow = 4;
+
+		Harness harness;
+		Spill spill;
+
+		harness.Settle([&]
+		{
+			if (!ImGui::BeginTable(table_name, columns))
+				return;
+
+			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, narrow);
+			ImGui::TableSetupColumn("Rest", ImGuiTableColumnFlags_WidthStretch);
+			Widgets::SectionRow("Active", inset, tint);
+
+			const ImRect name(ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+			const float edge = ImGui::GetCurrentTable()->Columns[0].MaxX;
+
+			ImGui::EndTable();
+			spill = SpillPast(*ImGui::GetWindowDrawList(), edge, name);
+		});
+
+		CHECK(spill.drawn > 0);
+		CHECK_FALSE(spill.clipped);
 	};
 }
 

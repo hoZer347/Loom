@@ -80,7 +80,11 @@ namespace Loom
 			float gap,
 			float thickness);
 
-		// A table row naming a section: solid behind its name, tinted across, the name set in by inset of a line.
+		// Lets what is drawn next in a table cell run on past the cell to the table's right edge, until PopRowSpan.
+		void PushRowSpan();
+		void PopRowSpan();
+
+		// A table row naming a section: solid behind its name, tinted across, the name set in by inset of a line and free to run past its cell.
 		void SectionRow(
 			const char* name,
 			float inset,
