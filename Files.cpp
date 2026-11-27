@@ -91,8 +91,13 @@ namespace Loom::Files
 
 		for (int attempt = 0; attempt < how.attempts; attempt++)
 		{
-			if (MoveFileExW(partial.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+			const DWORD flags = MOVEFILE_WRITE_THROUGH | (how.replace ? MOVEFILE_REPLACE_EXISTING : 0);
+
+			if (MoveFileExW(partial.c_str(), file.c_str(), flags))
 				return true;
+
+			if (!how.replace && GetLastError() == ERROR_ALREADY_EXISTS)
+				break;
 
 			if (attempt + 1 < how.attempts)
 				std::this_thread::sleep_for(replace_retry);

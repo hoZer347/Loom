@@ -48,6 +48,9 @@ namespace Loom::Files
 
 		// Moving the partial into place is tried this often, a millisecond apart, as readers may hold the file.
 		int attempts = 1;
+
+		// When false, an existing file is never replaced: the write fails and the first writer's file stays.
+		bool replace = true;
 	};
 
 	// Creates the file's folder, writes a partial file and moves it over the file. The partial does not outlive a failure.

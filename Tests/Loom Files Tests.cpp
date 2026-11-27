@@ -210,6 +210,20 @@ TEST_SUITE("Loom Files")
 		CHECK(ReadBytes(file) == "new");
 	};
 
+	TEST_CASE("write atomic without replace leaves an existing file and removes the partial")
+	{
+		const TempFolder scratch;
+		const std::filesystem::path file = scratch.folder / "atomic.json";
+
+		WriteBytes(file, "first");
+
+		CHECK_FALSE(Files::WriteAtomic(file, "second", { .replace = false }));
+
+		CHECK(ReadBytes(file) == "first");
+		CHECK_FALSE(std::filesystem::exists(scratch.folder / PartialOf(file)));
+		CHECK(Files::WriteAtomic(scratch.folder / "fresh.json", "text", { .replace = false }));
+	};
+
 	TEST_CASE("write atomic writes through the partial it is given")
 	{
 		const TempFolder scratch;
