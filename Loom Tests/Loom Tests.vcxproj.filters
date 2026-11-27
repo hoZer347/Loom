@@ -71,6 +71,9 @@
     <ClCompile Include="ProjectAssets Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="FileBacked Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="FileTypes Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>

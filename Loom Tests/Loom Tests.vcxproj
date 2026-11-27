@@ -167,6 +167,7 @@
     <ClCompile Include="EditorTheme Tests.cpp" />
     <ClCompile Include="AssetTrash Tests.cpp" />
     <ClCompile Include="ProjectAssets Tests.cpp" />
+    <ClCompile Include="FileBacked Tests.cpp" />
     <ClCompile Include="FileTypes Tests.cpp" />
     <ClCompile Include="FolderWatch Tests.cpp" />
     <ClCompile Include="GlslCompiler Tests.cpp" />
