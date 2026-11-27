@@ -3,6 +3,7 @@
 #include <chrono>
 #include <functional>
 #include <optional>
+#include <string>
 
 
 namespace Loom
@@ -33,6 +34,15 @@ namespace Loom
 		std::optional<Clock::time_point> m_last{ };
 	};
 
-	// Starts the running module's WAVE resource at the system sounds' volume and returns at once. False when it cannot.
-	bool PlayWaveResource(int id);
+	// The wave with its 16-bit PCM samples scaled by volume, from 0 for silence to 1 for as recorded.
+	// Any other format comes back as it was.
+	std::string ScaleWave(
+		std::string wave,
+		float volume);
+
+	// Starts the running module's WAVE resource scaled by volume, within the system sounds' volume, and returns at once.
+	// False when it cannot.
+	bool PlayWaveResource(
+		int id,
+		float volume = 1.0f);
 };
