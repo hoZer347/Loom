@@ -2,7 +2,20 @@
 # and stops it if it runs past a time limit, so a suite that deadlocks fails
 # rather than holds whatever ran it. Sets $LASTEXITCODE as a native command
 # would. Given a progress log, the suite writes each case to it as it runs, and
-# a run stopped at its limit names the case it stopped in. Dot-source it.
+# a run stopped at its limit names the case it stopped in. A run that fails
+# before doctest's summary, as one ended from outside does, is reported with its
+# exit code. Dot-source it.
+
+$SuiteSummary = '[doctest] Status:'
+
+# The last case a progress log names, as a sentence to end a report with.
+function Get-ProgressEnd([string] $ProgressLog)
+{
+    if ($ProgressLog -and (Test-Path -LiteralPath $ProgressLog))
+    {
+        " Its progress log ends: $(Get-Content -LiteralPath $ProgressLog -Tail 1)"
+    }
+}
 
 function Invoke-TestSuite
 {
@@ -38,6 +51,8 @@ function Invoke-TestSuite
     {
         $errors = $process.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
 
+        $summarised = $false
+
         # Its output joins this script's, so a caller can still pipe or discard it.
         for (;;)
         {
@@ -45,25 +60,29 @@ function Invoke-TestSuite
 
             if (-not $line.Wait((& $left)) -or $null -eq $line.Result) { break }
 
+            if ($line.Result.StartsWith($SuiteSummary)) { $summarised = $true }
+
             $line.Result
         }
+
+        $name = Split-Path -Leaf $Path
 
         if ($process.WaitForExit((& $left)))
         {
             [void]$errors.Wait((& $left))
             $global:LASTEXITCODE = $process.ExitCode
+
+            # A suite ended from outside, such as by a memory watchdog, fails with nothing printed of its own.
+            if (-not $summarised -and $process.ExitCode -ne 0)
+            {
+                Write-Error ("$name ended with code 0x{0:X8} before its summary.$(Get-ProgressEnd $ProgressLog)" -f $process.ExitCode)
+            }
+
             return
         }
 
         $global:LASTEXITCODE = 1
-        $stopped = "$(Split-Path -Leaf $Path) ran past $TimeoutMinutes minutes and was stopped."
-
-        if ($ProgressLog -and (Test-Path -LiteralPath $ProgressLog))
-        {
-            $stopped += " Its progress log ends: $(Get-Content -LiteralPath $ProgressLog -Tail 1)"
-        }
-
-        Write-Error $stopped
+        Write-Error "$name ran past $TimeoutMinutes minutes and was stopped.$(Get-ProgressEnd $ProgressLog)"
     }
     finally
     {
