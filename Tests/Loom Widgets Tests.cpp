@@ -565,3 +565,231 @@ TEST_SUITE("Loom Widgets")
 }
 
 #pragma endregion
+
+#pragma region Choices
+
+namespace
+{
+	constexpr const char* choices_id = "Pick";
+	constexpr const char* text_id = "##text";
+	constexpr const char* tone_label = "Approve";
+	constexpr const char* hint = "Anything else";
+	constexpr float choices_width = 300;
+	constexpr int choices_max_lines = 8;
+	constexpr int overflow_lines = 12;
+
+	const std::vector<std::string> options = { "Red", "Green", "Blue" };
+
+	struct Picker final
+	{
+		explicit Picker(const bool multiple) :
+			multiple(multiple)
+		{
+		};
+
+		void Draw()
+		{
+			ImGuiWindow* const window = ImGui::GetCurrentWindow();
+
+			area = window->Rect();
+			ImGui::PushID(choices_id);
+
+			for (size_t index = 0; index < options.size(); ++index)
+			{
+				ImGui::PushID((int)index);
+				ids[index] = ImGui::GetID(options[index].c_str());
+				ImGui::PopID();
+			};
+
+			text = ImGui::GetID(text_id);
+			ImGui::PopID();
+
+			if (Widgets::Choices(choices_id, options, multiple, choice, choices_width, hint))
+				++changes;
+
+			box = ImGui::GetItemRectSize();
+		};
+
+		const bool multiple;
+		Widgets::Choice choice;
+		ImRect area;
+		std::vector<ImGuiID> ids = std::vector<ImGuiID>(options.size());
+		ImGuiID text = 0;
+		ImVec2 box;
+		int changes = 0;
+	};
+
+	struct Toned final
+	{
+		void Draw()
+		{
+			area = ImGui::GetCurrentWindow()->Rect();
+			id = ImGui::GetID(tone_label);
+
+			if (Widgets::ToneButton(tone_label, ok_tone, enabled))
+				++pressed;
+		};
+
+		bool enabled = true;
+		ImRect area;
+		ImGuiID id = 0;
+		int pressed = 0;
+	};
+
+	bool ClickOn(
+		Harness& harness,
+		const ImRect& area,
+		const ImGuiID id,
+		const std::function<void()>& draw)
+	{
+		if (!harness.Hover(area, id, draw))
+			return false;
+
+		harness.Click(draw);
+		return true;
+	};
+};
+
+TEST_SUITE("Loom Widgets")
+{
+	TEST_CASE("Choices sizes the ticks to the options and reports that as a change")
+	{
+		Harness harness;
+		Picker picker(false);
+
+		harness.Frame([&] { picker.Draw(); });
+
+		CHECK(picker.choice.ticked.size() == options.size());
+		CHECK(picker.changes == 1);
+
+		harness.Frame([&] { picker.Draw(); });
+		CHECK(picker.changes == 1);
+	};
+
+	TEST_CASE("a single choice keeps one tick, moves it on a click elsewhere and drops it on a second click")
+	{
+		Harness harness;
+		Picker picker(false);
+		const std::function<void()> draw = [&] { picker.Draw(); };
+
+		harness.Settle(draw);
+
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[0], draw));
+		CHECK(picker.choice.ticked == std::vector<bool>{ true, false, false });
+
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[2], draw));
+		CHECK(picker.choice.ticked == std::vector<bool>{ false, false, true });
+
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[2], draw));
+		CHECK(picker.choice.ticked == std::vector<bool>{ false, false, false });
+	};
+
+	TEST_CASE("a multiple choice ticks each option on its own")
+	{
+		Harness harness;
+		Picker picker(true);
+		const std::function<void()> draw = [&] { picker.Draw(); };
+
+		harness.Settle(draw);
+
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[0], draw));
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[2], draw));
+		CHECK(picker.choice.ticked == std::vector<bool>{ true, false, true });
+		CHECK(Widgets::Chosen(options, picker.choice) == std::vector<std::string>{ "Red", "Blue" });
+
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[0], draw));
+		CHECK(picker.choice.ticked == std::vector<bool>{ false, false, true });
+	};
+
+	TEST_CASE("the text box under the choices takes typing beside the ticks")
+	{
+		Harness harness;
+		Picker picker(false);
+		const std::function<void()> draw = [&] { picker.Draw(); };
+
+		harness.Settle(draw);
+		REQUIRE(ClickOn(harness, picker.area, picker.ids[1], draw));
+		REQUIRE(ClickOn(harness, picker.area, picker.text, draw));
+
+		const int before = picker.changes;
+
+		for (const char letter : std::string("teal"))
+		{
+			ImGui::GetIO().AddInputCharacter((unsigned int)letter);
+			harness.Frame(draw);
+		};
+
+		CHECK(picker.choice.text == "teal");
+		CHECK(picker.changes > before);
+		CHECK(picker.choice.ticked == std::vector<bool>{ false, true, false });
+		CHECK(picker.box.x == doctest::Approx(choices_width));
+	};
+
+	TEST_CASE("the text box grows a line at a time up to its cap")
+	{
+		Harness harness;
+		Picker picker(true);
+		const std::function<void()> draw = [&] { picker.Draw(); };
+
+		harness.Settle(draw);
+		const float one = picker.box.y;
+		const float line = ImGui::GetTextLineHeight();
+
+		picker.choice.text = "a\nb\nc";
+		harness.Frame(draw);
+		CHECK(picker.box.y == doctest::Approx(one + 2 * line));
+
+		picker.choice.text.clear();
+		for (int index = 0; index < overflow_lines; ++index)
+			picker.choice.text += "line\n";
+
+		harness.Frame(draw);
+		CHECK(picker.box.y == doctest::Approx(one + (choices_max_lines - 1) * line));
+	};
+
+	TEST_CASE("Answered needs a tick or text that is not blank")
+	{
+		Widgets::Choice choice;
+
+		CHECK_FALSE(Widgets::Answered(choice));
+
+		choice.ticked = { false, false };
+		choice.text = " \t\r\n";
+		CHECK_FALSE(Widgets::Answered(choice));
+
+		choice.text = "why not both";
+		CHECK(Widgets::Answered(choice));
+
+		choice.text.clear();
+		choice.ticked[1] = true;
+		CHECK(Widgets::Answered(choice));
+	};
+
+	TEST_CASE("Chosen lists the ticked options in order and ignores ticks past them")
+	{
+		Widgets::Choice choice;
+
+		CHECK(Widgets::Chosen(options, choice).empty());
+
+		choice.ticked = { false, true, true, true };
+		CHECK(Widgets::Chosen(options, choice) == std::vector<std::string>{ "Green", "Blue" });
+	};
+
+	TEST_CASE("a tone button presses when enabled and never when disabled")
+	{
+		Harness harness;
+		Toned button;
+		const std::function<void()> draw = [&] { button.Draw(); };
+
+		harness.Settle(draw);
+		REQUIRE(ClickOn(harness, button.area, button.id, draw));
+		CHECK(button.pressed == 1);
+
+		button.enabled = false;
+		harness.Settle(draw);
+		harness.Click(draw);
+		CHECK(button.pressed == 1);
+	};
+}
+
+#pragma endregion
