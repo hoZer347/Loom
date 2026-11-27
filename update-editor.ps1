@@ -48,7 +48,7 @@ param(
     [string] $Project,
     [switch] $ScriptsOnly,
     [switch] $BuildOnly,
-    [int] $Port = 47800,
+    [int] $Port = 1780,
     [string] $Extensions = (Join-Path $env:LOCALAPPDATA 'Loom\Extensions')
 )
 

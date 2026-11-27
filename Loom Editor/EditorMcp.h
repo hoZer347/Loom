@@ -43,7 +43,8 @@ namespace Loom
 
 		#pragma region Server
 
-		static constexpr unsigned short default_port = 47800;
+		// Below 2305, the lowest port WSL mirrored networking reserves for its guest.
+		static constexpr unsigned short default_port = 1780;
 
 		// False, with why on stderr, when the editor cannot serve at all.
 		// Another editor holding the port answers for this one as well.
