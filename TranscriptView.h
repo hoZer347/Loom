@@ -2,6 +2,7 @@
 
 #include "ImageCache.h"
 #include "TextLayout.h"
+#include "TextSelection.h"
 
 #include "imgui.h"
 
@@ -34,7 +35,7 @@ namespace Loom
 				Markdown,
 				Plain,
 				Folding,
-				// Drawn whole by the source with ImGui items: not selected, copied or linked, and its text is not laid out.
+				// Drawn whole by the source with ImGui items: not selected, copied or linked, and its text is not laid out. Text the source draws through the TextSelection it is handed is selected and copied apart from the rows' own.
 				Widget,
 			};
 
@@ -72,8 +73,8 @@ namespace Loom
 			virtual void Activate(size_t index) = 0;
 			// Draws in front of the body of a row shown that is not folding, at its top left, in the room its lead and pad leave.
 			virtual void DrawLead(size_t index, ImVec2 at) const { };
-			// Draws a widget row at screen position at, width wide, and returns the height it used.
-			virtual float DrawWidget(size_t index, ImVec2 at, float width) { return 0; };
+			// Draws a widget row at screen position at, width wide, and returns the height it used. Its text goes through text to be selectable.
+			virtual float DrawWidget(size_t index, ImVec2 at, float width, TextSelection& text) { return 0; };
 		};
 
 		// Lays out and draws the rows in a child window leaving footer below it. Working shows a moving label after the last row.
@@ -149,11 +150,13 @@ namespace Loom
 		std::pair<size_t, size_t> SelectedIn(size_t index, Part part, size_t size) const;
 		std::string SelectedText() const;
 		void CopyHovered();
+		void CopyShown();
 
 		Source* m_source = nullptr;
 		ImageCache* m_images = nullptr;
 		std::vector<Laid> m_laid{ };
 		std::vector<ShownFigure> m_figures{ };
+		TextSelection m_widgetText{ };
 
 		Caret m_anchor{ };
 		Caret m_focus{ };

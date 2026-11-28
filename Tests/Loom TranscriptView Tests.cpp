@@ -102,7 +102,8 @@ namespace
 		float DrawWidget(
 			size_t index,
 			ImVec2 at,
-			float width) override
+			float width,
+			TextSelection& text) override
 		{
 			const Item& line = lines[index];
 

@@ -100,6 +100,7 @@ namespace Loom
 	{
 		m_laid.clear();
 		m_anchor = m_focus = { };
+		m_widgetText.Clear();
 		m_stick = true;
 	};
 
@@ -304,6 +305,12 @@ namespace Loom
 		};
 	};
 
+	void TranscriptView::CopyShown()
+	{
+		if (!m_widgetText.Copy())
+			CopyHovered();
+	};
+
 	size_t TranscriptView::BlockAt(float y) const
 	{
 		const auto after = std::upper_bound(m_laid.begin(), m_laid.end(), y,
@@ -439,12 +446,12 @@ namespace Loom
 		};
 
 		if (ImGui::IsWindowFocused() && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C))
-			CopyHovered();
+			CopyShown();
 
 		if (ImGui::BeginPopupContextWindow("Copy", ImGuiPopupFlags_MouseButtonRight))
 		{
 			if (ImGui::MenuItem("Copy"))
-				CopyHovered();
+				CopyShown();
 
 			ImGui::EndPopup();
 		};
@@ -598,7 +605,7 @@ namespace Loom
 			ImGui::SetCursorScreenPos(at);
 			ImGui::PushID((int)index);
 
-			const float used = m_source->DrawWidget(index, at, width);
+			const float used = m_source->DrawWidget(index, at, width, m_widgetText);
 
 			ImGui::PopID();
 			ImGui::SetCursorScreenPos(cursor);
@@ -675,10 +682,16 @@ namespace Loom
 			[](float y, const Laid& laid) { return y < laid.top; });
 
 		m_widgetResized = false;
+		m_widgetText.Begin();
 
 		for (size_t index = first == m_laid.begin() ? 0 : (size_t)(first - m_laid.begin()) - 1;
 			index < m_laid.size() && m_laid[index].top <= bottom; index++)
 			DrawBlock(index, origin, width);
+
+		m_widgetText.End();
+
+		if (m_widgetText.Pressed())
+			m_anchor = m_focus;
 
 		const float end = m_widgetResized ? Relay(width) : laidEnd;
 
