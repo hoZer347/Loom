@@ -1,0 +1,552 @@
+#include "doctest.h"
+
+#include "TextSelection.h"
+#include "TranscriptView.h"
+
+#include "ImageCache.h"
+
+#include "Testing/Headless.h"
+
+#include "imgui.h"
+#include "imgui_internal.h"
+
+#include <chrono>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using namespace Loom;
+
+#pragma region Harness
+
+namespace
+{
+	constexpr const char* window_name = "Selection";
+	constexpr const char* transcript_window = "Transcript";
+	constexpr const char* first_id = "first";
+	constexpr const char* second_id = "second";
+	constexpr const char* lead_id = "lead";
+	constexpr const char* lines_id = "lines";
+	constexpr const char* document_id = "##Document";
+	constexpr const char* out_of_view_id = "outOfView";
+	constexpr const char* button_label = "Approve";
+	constexpr const char* first_text = "Sharper sheets for every unit";
+	constexpr const char* second_text = "Sheets drawn at twice the size";
+	constexpr const char* lead_text = "Review";
+	constexpr const char* lead_body = "Selectable prompts";
+	constexpr const char* lines_text = "+added line\n-removed line\n context line";
+	constexpr const char* untouched = "untouched";
+	constexpr ImVec2 display = { 800, 600 };
+	constexpr ImVec2 away = { 790, 590 };
+	constexpr ImVec2 document_size = { 300, 120 };
+	constexpr float piece_width = 400;
+	constexpr float inset = 1;
+	constexpr float larger_font = 2;
+	constexpr int settle_frames = 3;
+	constexpr int out_of_view_lines = 100000;
+	constexpr int timed_frames = 5;
+	constexpr long long layout_to_frame_ratio = 4;
+	constexpr ImU32 plain = IM_COL32(230, 230, 230, 255);
+	constexpr ImU32 lead_colour = IM_COL32(120, 170, 240, 255);
+	constexpr ImU32 added_colour = IM_COL32(120, 200, 120, 255);
+	constexpr ImU32 removed_colour = IM_COL32(235, 110, 100, 255);
+
+	ImU32 LineColour(std::string_view line)
+	{
+		if (line.starts_with('+'))
+			return added_colour;
+
+		return line.starts_with('-') ? removed_colour : plain;
+	};
+
+	// Two text pieces with a button between them, a lead piece and a document of lines in a child, in one window.
+	struct Screen final
+	{
+		Screen()
+		{
+			m_screen.Clipboard() = untouched;
+			Frames(settle_frames);
+		};
+
+		Screen(const Screen&) = delete;
+		Screen& operator=(const Screen&) = delete;
+
+		void Frames(int count)
+		{
+			for (int frame = 0; frame < count; ++frame)
+				Frame();
+		};
+
+		void Move(ImVec2 point)
+		{
+			m_screen.Context()->IO.AddMousePosEvent(point.x, point.y);
+			Frame();
+		};
+
+		void Press(ImVec2 point)
+		{
+			Move(point);
+			m_screen.Context()->IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+			Frame();
+		};
+
+		void Release()
+		{
+			m_screen.Context()->IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+			Frame();
+		};
+
+		void ClickAt(ImVec2 point)
+		{
+			Press(point);
+			Release();
+		};
+
+		void DragFrom(
+			ImVec2 from,
+			ImVec2 to)
+		{
+			Press(from);
+			Move(to);
+			Release();
+		};
+
+		ImRect Rect(const char* id) const { return rects.at(id); };
+
+		static ImVec2 Start(const ImRect& rect) { return { rect.Min.x + inset, rect.Min.y + inset }; };
+		static ImVec2 End(const ImRect& rect) { return { rect.Max.x - inset, rect.Max.y - inset }; };
+		static ImVec2 Middle(const ImRect& rect) { return rect.GetCenter(); };
+
+		// Whether the last frame drew anything in the selection highlight colour.
+		bool Highlighted() const
+		{
+			const ImU32 highlight = ImGui::GetColorU32(ImGuiCol_TextSelectedBg);
+
+			for (ImGuiWindow* const window : m_screen.Context()->Windows)
+				for (const ImDrawVert& vertex : window->DrawList->VtxBuffer)
+					if (vertex.col == highlight)
+						return true;
+
+			return false;
+		};
+
+		ImGuiMouseCursor Cursor() const { return m_screen.Context()->MouseCursor; };
+		std::string& Clipboard() const { return m_screen.Clipboard(); };
+
+		TextSelection selection;
+		std::map<std::string, ImRect> rects;
+		int pressed = 0;
+		bool drawSecond = true;
+		bool pressedPiece = false;
+		float firstScale = 1;
+		float firstFontSize = 0;
+		std::string outOfView;
+
+	private:
+		void Record(const char* id)
+		{
+			rects[id] = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+		};
+
+		void Frame()
+		{
+			m_screen.Window(window_name, [this]()
+			{
+				selection.Begin();
+
+				firstFontSize = ImGui::GetFontSize() * firstScale;
+				ImGui::PushFont(nullptr, firstFontSize);
+				selection.Text(first_id, first_text, plain, piece_width);
+				ImGui::PopFont();
+				Record(first_id);
+
+				if (ImGui::Button(button_label))
+					pressed++;
+
+				Record(button_label);
+
+				if (drawSecond)
+				{
+					selection.Text(second_id, second_text, plain, piece_width);
+					Record(second_id);
+				};
+
+				selection.Text(lead_id, lead_body, plain, piece_width, lead_text, lead_colour);
+				Record(lead_id);
+
+				if (ImGui::BeginChild(document_id, document_size, ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar))
+				{
+					selection.Lines(lines_id, lines_text, LineColour);
+					Record(lines_id);
+				};
+
+				ImGui::EndChild();
+
+				if (!outOfView.empty())
+				{
+					ImGui::SetCursorScreenPos({ 0, display.y * 2 });
+					selection.Lines(out_of_view_id, outOfView, LineColour);
+				};
+
+				selection.End();
+				pressedPiece = selection.Pressed();
+			});
+		};
+
+		const Testing::Headless m_screen{ Testing::Headless::Options{ .display = display } };
+	};
+
+	// A transcript of one plain row and one widget row whose text goes through the view's selection.
+	struct Rows final : TranscriptView::Source
+	{
+		size_t Count() const override { return 2; };
+
+		TranscriptView::Row At(size_t index) const override
+		{
+			TranscriptView::Row row;
+			row.kind = index == 0 ? TranscriptView::Row::Kind::Plain : TranscriptView::Row::Kind::Widget;
+			row.text = index == 0 ? std::string_view(first_text) : std::string_view();
+			row.colour = plain;
+
+			return row;
+		};
+
+		std::string Header(size_t) const override { return { }; };
+		void SetOpen(size_t, bool) override { };
+		void Activate(size_t) override { };
+
+		float DrawWidget(
+			size_t,
+			ImVec2 at,
+			float width,
+			TextSelection& text) override
+		{
+			ImGui::SetCursorScreenPos(at);
+			ImGui::BeginGroup();
+			text.Text(second_id, second_text, plain, width);
+			widgetText = { ImGui::GetItemRectMin(), ImGui::GetItemRectMax() };
+			ImGui::EndGroup();
+
+			return ImGui::GetItemRectSize().y;
+		};
+
+		ImRect widgetText{ };
+	};
+
+	struct Transcript final
+	{
+		Transcript()
+		{
+			m_screen.Clipboard() = untouched;
+			Frames(settle_frames);
+		};
+
+		Transcript(const Transcript&) = delete;
+		Transcript& operator=(const Transcript&) = delete;
+
+		void Frames(int count)
+		{
+			for (int frame = 0; frame < count; ++frame)
+				Frame();
+		};
+
+		void Move(ImVec2 point)
+		{
+			m_screen.Context()->IO.AddMousePosEvent(point.x, point.y);
+			Frame();
+		};
+
+		void DragFrom(
+			ImVec2 from,
+			ImVec2 to)
+		{
+			Move(from);
+			m_screen.Context()->IO.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+			Frame();
+			Move(to);
+			m_screen.Context()->IO.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+			Frame();
+		};
+
+		void Copy()
+		{
+			ImGuiIO& io = m_screen.Context()->IO;
+			io.AddKeyEvent(ImGuiMod_Ctrl, true);
+			io.AddKeyEvent(ImGuiKey_C, true);
+			Frame();
+			io.AddKeyEvent(ImGuiKey_C, false);
+			io.AddKeyEvent(ImGuiMod_Ctrl, false);
+			Frame();
+		};
+
+		// The top left of the transcript's content, where its first row starts.
+		ImVec2 Origin() const
+		{
+			for (ImGuiWindow* const window : m_screen.Context()->Windows)
+				if (std::string_view(window->Name).find(transcript_window) != std::string_view::npos)
+					return window->DC.CursorStartPos;
+
+			return { };
+		};
+
+		std::string& Clipboard() const { return m_screen.Clipboard(); };
+
+		Rows rows;
+		TranscriptView view;
+
+	private:
+		void Frame()
+		{
+			m_screen.Window(window_name, [this]()
+			{
+				view.Draw(rows, m_images, 0, false);
+			});
+		};
+
+		const Testing::Headless m_screen{ Testing::Headless::Options{ .display = display } };
+		ImageCache m_images;
+	};
+};
+
+#pragma endregion
+
+TEST_SUITE("TextSelection")
+{
+	TEST_CASE("dragging across two pieces selects both, joined by a line break, and Copy puts it on the clipboard")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::End(screen.Rect(second_id)));
+
+		CHECK(screen.selection.Selected() == std::string(first_text) + "\n" + second_text);
+		CHECK(screen.selection.Copy());
+		CHECK(screen.Clipboard() == std::string(first_text) + "\n" + second_text);
+	};
+
+	TEST_CASE("dragging backwards selects the same text")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::End(screen.Rect(second_id)), Screen::Start(screen.Rect(first_id)));
+
+		CHECK(screen.selection.Selected() == std::string(first_text) + "\n" + second_text);
+	};
+
+	TEST_CASE("a drag inside one piece selects the text from where it was pressed")
+	{
+		Screen screen;
+		const ImRect first = screen.Rect(first_id);
+
+		const float halfText = ImGui::CalcTextSize(first_text).x / 2;
+
+		screen.DragFrom(Screen::Start(first), { first.Min.x + halfText, Screen::Middle(first).y });
+
+		const std::string& selected = screen.selection.Selected();
+
+		CHECK_FALSE(selected.empty());
+		CHECK(selected.size() < std::string_view(first_text).size());
+		CHECK(std::string_view(first_text).starts_with(selected));
+	};
+
+	TEST_CASE("a piece drawn in a pushed font is hit tested in that font, not the one current at End")
+	{
+		Screen screen;
+		screen.firstScale = larger_font;
+		screen.Frames(settle_frames);
+
+		const ImRect first = screen.Rect(first_id);
+		const std::string_view word = std::string_view(first_text).substr(0, std::string_view(first_text).find(' '));
+		const float wordWidth = ImGui::GetFont()->CalcTextSizeA(screen.firstFontSize, FLT_MAX, 0, word.data(), word.data() + word.size()).x;
+
+		screen.DragFrom(Screen::Start(first), { first.Min.x + wordWidth, Screen::Start(first).y });
+
+		CHECK(screen.selection.Selected() == word);
+	};
+
+	TEST_CASE("the selection is highlighted")
+	{
+		Screen screen;
+
+		CHECK_FALSE(screen.Highlighted());
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::End(screen.Rect(second_id)));
+		screen.Frames(settle_frames);
+
+		CHECK(screen.Highlighted());
+	};
+
+	TEST_CASE("a drag over a button does not press it")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::Middle(screen.Rect(button_label)));
+
+		CHECK(screen.pressed == 0);
+		CHECK_FALSE(screen.selection.Selected().empty());
+	};
+
+	TEST_CASE("a click on a button still presses it, and clears the selection")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::End(screen.Rect(second_id)));
+		screen.ClickAt(Screen::Middle(screen.Rect(button_label)));
+
+		CHECK(screen.pressed == 1);
+		CHECK(screen.selection.Selected().empty());
+	};
+
+	TEST_CASE("a click with no drag selects nothing, and Copy leaves the clipboard alone")
+	{
+		Screen screen;
+
+		screen.ClickAt(Screen::Middle(screen.Rect(first_id)));
+
+		CHECK(screen.selection.Selected().empty());
+		CHECK_FALSE(screen.selection.Copy());
+		CHECK(screen.Clipboard() == untouched);
+	};
+
+	TEST_CASE("a click elsewhere clears the selection")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::End(screen.Rect(second_id)));
+		screen.ClickAt(away);
+
+		CHECK(screen.selection.Selected().empty());
+	};
+
+	TEST_CASE("Clear forgets the selection")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::End(screen.Rect(second_id)));
+		screen.selection.Clear();
+
+		CHECK(screen.selection.Selected().empty());
+		CHECK_FALSE(screen.selection.Copy());
+	};
+
+	TEST_CASE("a lead starts its piece's text, a space after it")
+	{
+		Screen screen;
+		const ImRect lead = screen.Rect(lead_id);
+
+		screen.DragFrom(Screen::Start(lead), Screen::End(lead));
+
+		CHECK(screen.selection.Selected() == std::string(lead_text) + " " + lead_body);
+	};
+
+	TEST_CASE("lines in a child window are selected and copied as they are")
+	{
+		Screen screen;
+		const ImRect lines = screen.Rect(lines_id);
+
+		screen.DragFrom(Screen::Start(lines), Screen::End(lines));
+
+		CHECK(screen.selection.Selected() == lines_text);
+	};
+
+	TEST_CASE("a drag from text into the document carries on into its lines")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(lead_id)), Screen::End(screen.Rect(lines_id)));
+
+		CHECK(screen.selection.Selected() == std::string(lead_text) + " " + lead_body + "\n" + lines_text);
+	};
+
+	TEST_CASE("a press on a piece is reported for the frame it happens in")
+	{
+		Screen screen;
+
+		screen.Press(Screen::Start(screen.Rect(first_id)));
+		CHECK(screen.pressedPiece);
+
+		screen.Release();
+		CHECK_FALSE(screen.pressedPiece);
+	};
+
+	TEST_CASE("the text cursor shows over a piece")
+	{
+		Screen screen;
+
+		screen.Move(Screen::Middle(screen.Rect(first_id)));
+		screen.Move(Screen::Middle(screen.Rect(first_id)));
+
+		CHECK(screen.Cursor() == ImGuiMouseCursor_TextInput);
+	};
+
+	TEST_CASE("a piece placed out of view is laid out once, not every frame")
+	{
+		Screen screen;
+
+		for (int line = 0; line < out_of_view_lines; ++line)
+			screen.outOfView += "line " + std::to_string(line) + "\n";
+
+		const auto timed = [&screen]()
+		{
+			const auto start = std::chrono::steady_clock::now();
+			screen.Frames(1);
+			return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+		};
+
+		const long long layout = timed();
+
+		for (int frame = 0; frame < timed_frames; ++frame)
+			CHECK(timed() * layout_to_frame_ratio < layout);
+	};
+
+	TEST_CASE("the selection is kept while one of its pieces is not drawn")
+	{
+		Screen screen;
+
+		screen.DragFrom(Screen::Start(screen.Rect(first_id)), Screen::End(screen.Rect(second_id)));
+		screen.drawSecond = false;
+		screen.Frames(settle_frames);
+
+		CHECK(screen.selection.Selected() == std::string(first_text) + "\n" + second_text);
+	};
+};
+
+TEST_SUITE("TranscriptView")
+{
+	TEST_CASE("Ctrl+C copies text selected in a widget row")
+	{
+		Transcript transcript;
+		const ImRect text = transcript.rows.widgetText;
+
+		transcript.DragFrom(Screen::Start(text), Screen::End(text));
+		transcript.Copy();
+
+		CHECK(transcript.Clipboard() == second_text);
+	};
+
+	TEST_CASE("selecting in a widget row clears the transcript's own selection")
+	{
+		Transcript transcript;
+		const ImVec2 origin = transcript.Origin();
+		const ImRect text = transcript.rows.widgetText;
+
+		transcript.DragFrom({ origin.x + inset, origin.y + inset }, { text.Min.x - inset, text.Min.y - inset });
+		transcript.DragFrom(Screen::Start(text), Screen::End(text));
+		transcript.Copy();
+
+		CHECK(transcript.Clipboard() == second_text);
+	};
+
+	TEST_CASE("selecting transcript text clears a widget row's selection")
+	{
+		Transcript transcript;
+		const ImVec2 origin = transcript.Origin();
+		const ImRect text = transcript.rows.widgetText;
+
+		transcript.DragFrom(Screen::Start(text), Screen::End(text));
+		transcript.DragFrom({ origin.x + inset, origin.y + inset }, { origin.x + piece_width, origin.y + inset });
+		transcript.Copy();
+
+		CHECK(transcript.Clipboard() != second_text);
+		CHECK(std::string_view(first_text).starts_with(transcript.Clipboard()));
+	};
+};
