@@ -131,7 +131,10 @@ function Update-Extensions
         if ($library -and $library.LastWriteTimeUtc -ge $built) { continue }
 
         Write-Output "Rebuilding the extension $name"
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $extension.Source 'update-extension.ps1') -LoomRoot $PSScriptRoot
+        $script = Join-Path $extension.Source 'update-extension.ps1'
+        $arguments = @('-LoomRoot', $PSScriptRoot)
+        if ((Get-Command -Name $script).Parameters.ContainsKey('Extensions')) { $arguments += @('-Extensions', $Extensions) }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $script @arguments
         if ($LASTEXITCODE -ne 0) { throw "The extension $name failed to build against $Editor, so open editors stay on the build they have." }
     }
 }

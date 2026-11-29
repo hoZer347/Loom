@@ -393,7 +393,7 @@ namespace Loom
 			return;
 		};
 
-		const std::string command = Plugins::BuildCommand(source, callbacks.engineRoot());
+		const std::string command = Plugins::BuildCommand(source, callbacks.engineRoot(), callbacks.userFolder());
 
 		Enqueue({
 			"Building " + source.filename().string(),
@@ -415,7 +415,7 @@ namespace Loom
 
 		const std::filesystem::path destination = Plugins::SourceFolder(callbacks.userFolder(), name);
 		const std::string download = Plugins::DownloadCommand(repository, destination);
-		const std::string build = Plugins::BuildCommand(destination, callbacks.engineRoot());
+		const std::string build = Plugins::BuildCommand(destination, callbacks.engineRoot(), callbacks.userFolder());
 
 		Enqueue({
 			"Downloading " + name,

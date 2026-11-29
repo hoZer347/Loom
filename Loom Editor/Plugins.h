@@ -83,7 +83,7 @@ namespace Loom
 
 		// Command lines for HiddenProcess. Empty where the platform cannot run them (non-Windows: Build/Install).
 		static std::string DownloadCommand(const std::string& repository, const std::filesystem::path& destination);
-		static std::string BuildCommand(const std::filesystem::path& source, const std::string& engine_root);
+		static std::string BuildCommand(const std::filesystem::path& source, const std::string& engine_root, const std::filesystem::path& extensions);
 
 		// Runs source\install.ps1 -Project <folder> [-Uninstall] when it has a Project parameter,
 		// and exits 0 without doing anything when there is no install.ps1 or it has none.

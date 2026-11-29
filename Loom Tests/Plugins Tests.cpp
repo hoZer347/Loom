@@ -503,8 +503,34 @@ TEST_SUITE("Plugins")
 
 		const std::string root = (temp.path / "Loom Root").string();
 
-		CHECK(Run(Loom::Plugins::BuildCommand(source, root)));
+		CHECK(Run(Loom::Plugins::BuildCommand(source, root, temp.path / "Extensions")));
 		CHECK(ReadFile(marker) == root);
+	};
+
+	TEST_CASE("a build tells update-extension.ps1 the editor's extensions folder, where it writes its manifest")
+	{
+		const TempFolder temp;
+		const std::filesystem::path source = temp.path / "Source Folder";
+		const std::filesystem::path extensions = temp.path / "Editor's Extensions";
+		const std::filesystem::path marker = temp.path / "built.txt";
+		WriteFile(source / "update-extension.ps1",
+			"param([Parameter(Mandatory)] [string] $LoomRoot, [string] $Extensions = 'the default folder')\n"
+			"Set-Content -LiteralPath '" + marker.string() + "' -Value $Extensions -NoNewline\n");
+
+		CHECK(Run(Loom::Plugins::BuildCommand(source, "C:/Loom", extensions)));
+		CHECK(ReadFile(marker) == extensions.string());
+	};
+
+	TEST_CASE("a build of an update-extension.ps1 with no Extensions parameter still runs")
+	{
+		const TempFolder temp;
+		const std::filesystem::path marker = temp.path / "built.txt";
+		WriteFile(temp.path / "update-extension.ps1",
+			"param([Parameter(Mandatory)] [string] $LoomRoot)\n"
+			"Set-Content -LiteralPath '" + marker.string() + "' -Value ran -NoNewline\n");
+
+		CHECK(Run(Loom::Plugins::BuildCommand(temp.path, "C:/Loom", temp.path / "Extensions")));
+		CHECK(ReadFile(marker) == "ran");
 	};
 
 	TEST_CASE("a failing build fails")
@@ -512,7 +538,7 @@ TEST_SUITE("Plugins")
 		const TempFolder temp;
 		WriteFile(temp.path / "update-extension.ps1", "param([string] $LoomRoot)\nthrow 'no'\n");
 
-		CHECK_FALSE(Run(Loom::Plugins::BuildCommand(temp.path, "C:/Loom")));
+		CHECK_FALSE(Run(Loom::Plugins::BuildCommand(temp.path, "C:/Loom", temp.path / "Extensions")));
 	};
 
 	TEST_CASE("installing into a project runs install.ps1 with the project, and -Uninstall to take it out")

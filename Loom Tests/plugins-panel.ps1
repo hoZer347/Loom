@@ -4,15 +4,17 @@
 
 .DESCRIPTION
     Opens this slot's Release editor on a Win32 desktop of its own, with
-    LOCALAPPDATA and TEMP moved to a scratch folder. The extensions folder holds
-    the fixture and a manifest naming a second build of it outside the folder.
+    LOCALAPPDATA and TEMP moved to a scratch folder, and --extensions naming a
+    folder apart from LOCALAPPDATA's. The extensions folder holds the fixture
+    and a manifest naming a second build of it outside the folder.
     The panel must be in the Window menu and list both. Ticking Project on the
     manifest's plugin must run its install.ps1, add an extension= line to the
     .loomproject and load it; unticking must undo all three. Removing the
     fixture must delete it and free its panel. Downloading from a local git
-    repository must clone it under Sources, run its update-extension.ps1 and
-    load what it installs, and removing that must delete the clone. Adding a
-    library through Add must copy it into the extensions folder and load it.
+    repository must clone it under Sources, run its update-extension.ps1 with
+    the editor's extensions folder, and load what it installs there; removing
+    that must delete the clone. Adding a library through Add must copy it into
+    the extensions folder and load it.
     Removing a plugin in the project must run its install.ps1 -Uninstall and
     take its extension= line out.
     Throws naming what failed.
@@ -32,7 +34,8 @@ $Fixture = Join-Path $PSScriptRoot 'Extension Fixture\Reload Fixture.vcxproj'
 $Scratch = Join-Path ([IO.Path]::GetTempPath()) "loom-plugins-panel-$PID"
 $AppData = Join-Path $Scratch 'AppData'
 $TempFolder = Join-Path $Scratch 'Temp'
-$Extensions = Join-Path $AppData 'Loom\Extensions'
+$Extensions = Join-Path $Scratch 'Extensions'
+$DefaultExtensions = Join-Path $AppData 'Loom\Extensions'
 $Project = Join-Path $Scratch 'Game'
 $ProjectFile = Join-Path $Project 'Game.loomproject'
 $Elsewhere = Join-Path $Scratch 'Elsewhere'
@@ -246,9 +249,9 @@ function New-Fixtures
     Set-Content -LiteralPath (Join-Path $Extensions "$ToolName.extension.json") -Value $manifest -Encoding ascii
 
     Set-Content -LiteralPath (Join-Path $Repository 'update-extension.ps1') -Encoding ascii -Value @(
-        'param([Parameter(Mandatory)] [string] $LoomRoot)',
+        'param([Parameter(Mandatory)] [string] $LoomRoot, [string] $Extensions = (Join-Path $env:LOCALAPPDATA ''Loom\Extensions''))',
         '$ErrorActionPreference = ''Stop''',
-        '$extensions = Join-Path $env:LOCALAPPDATA ''Loom\Extensions''',
+        'New-Item -ItemType Directory -Force $extensions | Out-Null',
         "Copy-Item -LiteralPath '$global' -Destination (Join-Path `$extensions '$RepositoryName.dll') -Force",
         "@{ Source = `$PSScriptRoot; LoomRoot = `$LoomRoot } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path `$extensions '$RepositoryName.extension.json') -Encoding ascii")
 
@@ -314,6 +317,7 @@ try
     Invoke-Ui "click `"$PluginsId`" `"Download##repository`""
     Wait-For { Test-Path -LiteralPath (Join-Path $Sources 'update-extension.ps1') } 'clone under Sources'
     Wait-For { Test-Listed $GlobalPanel } 'downloaded plugin loaded'
+    Assert-That (-not (Test-Path -LiteralPath $DefaultExtensions)) 'The download''s build wrote to the default extensions folder, not the editor''s.'
 
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Installed`""
