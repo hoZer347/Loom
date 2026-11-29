@@ -40,14 +40,15 @@ $Project = Join-Path $Scratch 'Game'
 $ProjectFile = Join-Path $Project 'Game.loomproject'
 $Elsewhere = Join-Path $Scratch 'Elsewhere'
 $ToolSource = Join-Path $Scratch 'Tool Source'
-$Repository = Join-Path $Scratch 'fixture-repo'
-$RepositoryName = 'fixture-repo'
+$RepositoryName = 'Loom Neural Net'
+$Repository = Join-Path $Scratch $RepositoryName
 $Sources = Join-Path $Extensions "Sources\$RepositoryName"
 $GlobalDll = 'Reload Fixture.dll'
 $ToolName = 'Project Fixture'
 $ToolDll = Join-Path $Elsewhere "$ToolName.dll"
 $ToolLine = 'extension=../Elsewhere/Project Fixture.dll'
 $InstallMarker = Join-Path $Project 'installed.txt'
+$DownloadMarker = Join-Path $Project 'downloaded.txt'
 $StartSeconds = 60
 $JobSeconds = 120
 $PollMilliseconds = 250
@@ -66,6 +67,7 @@ $LibraryDialog = 'Add a Plugin Library##filebrowser'
 $GlobalPanel = 'F Reload Fixture###Reload Fixture'
 $ProjectPanel = 'F Project Fixture###Project Fixture'
 $ProjectBox = '##project'
+$CatalogueRow = 2
 $MenuClicks = 2
 $CpuShare = 0.8
 $BuildJobs = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount * $CpuShare))
@@ -252,8 +254,15 @@ function New-Fixtures
         'param([Parameter(Mandatory)] [string] $LoomRoot, [string] $Extensions = (Join-Path $env:LOCALAPPDATA ''Loom\Extensions''))',
         '$ErrorActionPreference = ''Stop''',
         'New-Item -ItemType Directory -Force $extensions | Out-Null',
-        "Copy-Item -LiteralPath '$global' -Destination (Join-Path `$extensions '$RepositoryName.dll') -Force",
-        "@{ Source = `$PSScriptRoot; LoomRoot = `$LoomRoot } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path `$extensions '$RepositoryName.extension.json') -Encoding ascii")
+        "`$library = Join-Path `$PSScriptRoot 'Build\$RepositoryName.dll'",
+        'New-Item -ItemType Directory -Force (Split-Path $library) | Out-Null',
+        "Copy-Item -LiteralPath '$global' -Destination `$library -Force",
+        "@{ Source = `$PSScriptRoot; LoomRoot = `$LoomRoot; Library = `$library } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path `$extensions '$RepositoryName.extension.json') -Encoding ascii")
+
+    Set-Content -LiteralPath (Join-Path $Repository 'install.ps1') -Encoding ascii -Value @(
+        'param([string] $Project, [switch] $Uninstall)',
+        '$marker = Join-Path $Project ''downloaded.txt''',
+        'if ($Uninstall) { Remove-Item -LiteralPath $marker } else { Set-Content -LiteralPath $marker -Value ''yes'' }')
 
     Invoke-Git @('-C', $Repository, 'init', '--quiet')
     Invoke-Git @('-C', $Repository, 'add', '.')
@@ -318,6 +327,22 @@ try
     Wait-For { Test-Path -LiteralPath (Join-Path $Sources 'update-extension.ps1') } 'clone under Sources'
     Wait-For { Test-Listed $GlobalPanel } 'downloaded plugin loaded'
     Assert-That (-not (Test-Path -LiteralPath $DefaultExtensions)) 'The download''s build wrote to the default extensions folder, not the editor''s.'
+    Wait-For { Test-Path -LiteralPath $DownloadMarker } 'download installed into the open project'
+    Assert-That ((Get-ProjectText) -match 'extension=') 'The download is not in the open project.'
+
+    Open-Plugins
+    Invoke-Ui "click `"$PluginsId`" `"Installed`""
+    Wait-For { (Get-Rows 'Remove').Count -eq 2 } 'row for the download'
+    $downloadTop = [double] (Get-Rows 'Remove')[0][3]
+    $box = (Get-Rows $ProjectBox | Sort-Object { [Math]::Abs([double] $_[3] - $downloadTop) })[0]
+    Invoke-Ui ("click {0} {1}" -f ([double] $box[2] + [double] $box[4] / 2), ([double] $box[3] + [double] $box[5] / 2))
+    Wait-For { -not (Test-Path -LiteralPath $DownloadMarker) } 'download taken out of the project'
+
+    Open-Plugins
+    Invoke-Ui "click `"$PluginsId`" `"Browse`""
+    Click-Row 'Download' $CatalogueRow
+    Wait-For { Test-Path -LiteralPath $DownloadMarker } 'download put into a project without it'
+    Assert-That ((Get-ProjectText) -match 'extension=') 'Downloading again did not put the plugin in the project.'
 
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Installed`""
@@ -327,6 +352,8 @@ try
     Wait-For { -not (Test-Path -LiteralPath $Sources) } 'clone deleted'
     Wait-For { -not (Test-Listed $GlobalPanel) } 'removed download freed'
     Assert-That (-not (Test-Path -LiteralPath (Join-Path $Extensions "$RepositoryName.extension.json"))) 'Removing the download left its manifest.'
+    Assert-That (-not (Test-Path -LiteralPath $DownloadMarker)) 'Removing the download did not run its install.ps1 -Uninstall.'
+    Assert-That ((Get-ProjectText) -notmatch 'extension=') 'Removing the download left its extension= line.'
 
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Add`"`nclick `"`" `"Library...`""

@@ -91,7 +91,7 @@ namespace Loom
 
 		void Rescan(const Callbacks& callbacks);
 		void Fail(const std::string& message);
-		bool IsInstalled(const std::string& name) const;
+		const Plugins::Plugin* Downloaded(const std::string& name) const;
 		void AddLibrary(const std::filesystem::path& library, const Callbacks& callbacks);
 		void Build(const std::filesystem::path& source, const Callbacks& callbacks);
 		void Download(const std::string& repository, const std::string& name, const Callbacks& callbacks);
