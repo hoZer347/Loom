@@ -589,7 +589,7 @@ TEST_SUITE("CutsceneStates")
 		constexpr int frames = 10;
 
 		std::shared_ptr<Loom::St_Cs_PathTo> path = std::make_shared<Loom::St_Cs_PathTo>();
-		path->Add({ stage.first }, { far }, 1.0f);
+		path->Add(stage.first, { far }, 1.0f);
 		stage.Play(path);
 
 		float plain = 0.0f;

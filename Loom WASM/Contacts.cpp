@@ -17,7 +17,6 @@ namespace Contacts
 		#pragma region Constants
 
 		constexpr int CORNERS = 3;
-		constexpr int FACE_CORNERS = 4;
 
 		// Below this a direction or a length is taken as none at all.
 		constexpr float EPSILON = 1e-6f;

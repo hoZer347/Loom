@@ -38,7 +38,7 @@ namespace Loom
 
 		m_threadID = thread_id;
 
-		size_t i = num_objects.fetch_add(1);
+		num_objects.fetch_add(1);
 	};
 
 	GameObject::~GameObject()

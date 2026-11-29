@@ -23,8 +23,6 @@ namespace Loom
 		// waiting stay far below this.
 		constexpr size_t MOST_PENDING = 64;
 
-		constexpr uint32_t BOX_CORNERS = 8;
-
 		Bounds Around(const glm::vec3& point)
 		{
 			return { point, point };

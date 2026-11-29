@@ -36,7 +36,6 @@ namespace
 	// The quickest of several tries, so a thread switched out mid-bend costs only a retry.
 	constexpr int TRIES = 5;
 
-	constexpr size_t POSITION_FLOATS = 3;
 	constexpr double MICROSECONDS_PER_MILLISECOND = 1000.0;
 
 	// VERTICES each bound to four of the JOINTS under the scene's root, as a model's figure is.

@@ -43,17 +43,23 @@ namespace Loom
 			// Unqualified, the way State<T> registers it, so a reference written
 			// to a file is read back as the same state.
 			reference._type_name = PrettyTypeName(typeid(_State).name());
-			reference._create =
-				[configure]() -> std::shared_ptr<StateBase>
-				{
-					auto state = std::make_shared<_State>();
+			if constexpr (std::is_same_v<_Configure, std::nullptr_t>)
+				reference._create =
+					[]() -> std::shared_ptr<StateBase>
+					{
+						return std::make_shared<_State>();
+					};
+			else
+				reference._create =
+					[configure]() -> std::shared_ptr<StateBase>
+					{
+						auto state = std::make_shared<_State>();
 
-					if constexpr (!std::is_same_v<_Configure, std::nullptr_t>)
 						if (configure)
 							configure(*state);
 
-					return state;
-				};
+						return state;
+					};
 
 			return reference;
 		};

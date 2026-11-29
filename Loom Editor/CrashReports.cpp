@@ -24,11 +24,13 @@ namespace Loom
 		_set_error_mode(_OUT_TO_STDERR);
 		_set_abort_behavior(0, _CALL_REPORTFAULT);
 
+#ifdef _DEBUG
 		for (const int report : { _CRT_WARN, _CRT_ERROR, _CRT_ASSERT })
 		{
 			_CrtSetReportMode(report, _CRTDBG_MODE_FILE);
 			_CrtSetReportFile(report, _CRTDBG_FILE_STDERR);
 		};
+#endif
 #endif
 	};
 };

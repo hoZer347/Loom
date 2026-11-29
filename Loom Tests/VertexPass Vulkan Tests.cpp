@@ -23,7 +23,6 @@ namespace
 	constexpr uint32_t UNTOUCHED_LAYER = 2;
 	constexpr uint32_t PASSED_LAYER = 1;
 	constexpr uint32_t PASSED_WORDS = 2;
-	constexpr size_t FLOATS_PER_VERTEX = 3 + 1 + PASSED_WORDS;
 
 	constexpr float UNTOUCHED_VALUE = 0.75f;
 	constexpr float DATA_VALUE = 0.5f;

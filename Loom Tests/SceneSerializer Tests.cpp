@@ -979,7 +979,7 @@ TEST_SUITE("SceneSerializer")
 		Loom::Scene scene("Clipboard");
 		Pump();
 
-		for (const std::string text : { std::string("just some words"), std::string("0 = 1\n") })
+		for (const std::string& text : { std::string("just some words"), std::string("0 = 1\n") })
 		{
 			std::string error;
 

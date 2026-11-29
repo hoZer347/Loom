@@ -483,7 +483,7 @@ TEST_SUITE("ColliderTree")
 		Loom::Scene second("second");
 		Pump();
 
-		Loom::BoxCollider* box = Place<Loom::BoxCollider>(first, glm::vec3(0.0f, 0.0f, -5.0f));
+		Place<Loom::BoxCollider>(first, glm::vec3(0.0f, 0.0f, -5.0f));
 		first.Physics();
 
 		first.GetRoot().GetChildren()[0]->SetParent(&second.GetRoot());

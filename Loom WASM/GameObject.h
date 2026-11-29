@@ -116,7 +116,7 @@ namespace Loom
 			// lists are walked mid-frame, and OnAttach expects the rest of the
 			// object to be there.
 			Engine::QueueTask(
-				[this, component]()
+				[=, this]()
 				{
 					if constexpr (overrides_on_update<T>::value)
 						m_updateables.emplace_back(component);

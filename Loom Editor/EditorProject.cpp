@@ -2452,7 +2452,7 @@ namespace Loom
 		if (!BeginPicker(&appearing))
 			return changed;
 
-		const auto row = [this, &path, &changed, &icon_of](const std::string& file, const std::string& label)
+		const auto row = [&path, &changed, &icon_of](const std::string& file, const std::string& label)
 		{
 			const bool picked = PickerRow(file, label, file == path, icon_of(file), file);
 

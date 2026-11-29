@@ -5342,7 +5342,7 @@ namespace Loom
 		FolderTree::Hooks hooks{ };
 		hooks.arrange = false;
 		hooks.name = [&candidates](const std::string& key) { return Describe(*candidates.at(key)); };
-		hooks.item = [this, &candidates, &changed, &field, &target](const std::string& key)
+		hooks.item = [&candidates, &changed, &field, &target](const std::string& key)
 		{
 			LoomObject* candidate = candidates.at(key);
 

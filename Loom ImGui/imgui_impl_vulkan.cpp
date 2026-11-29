@@ -138,6 +138,8 @@
 #pragma clang diagnostic ignored "-Wsign-conversion"                // warning: implicit conversion changes signedness
 #pragma clang diagnostic ignored "-Wimplicit-int-float-conversion"  // warning: implicit conversion from 'xxx' to 'float' may lose precision
 #pragma clang diagnostic ignored "-Wcast-function-type"             // warning: cast between incompatible function types (for loader)
+#pragma clang diagnostic ignored "-Wunknown-warning-option"         // warning: unknown warning group 'xxx'
+#pragma clang diagnostic ignored "-Wunused-but-set-global"          // warning: variable 'g_FunctionsLoaded' set but not used (read only by IM_ASSERT)
 #endif
 
 // Forward Declarations
