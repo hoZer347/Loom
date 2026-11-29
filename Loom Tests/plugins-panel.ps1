@@ -214,7 +214,7 @@ function Get-DownloadWritten { (Get-Item -LiteralPath $DownloadDll).LastWriteTim
 # The panel's items with this label, top to bottom: one a row for a row's checkbox or button.
 function Get-Rows([string] $Label)
 {
-    @(Get-Items | Where-Object { $_[0] -like "*$PluginsId*" -and $_[1] -eq $Label } | Sort-Object { [double] $_[3] })
+    ,@(Get-Items | Where-Object { $_[0] -like "*$PluginsId*" -and $_[1] -eq $Label } | Sort-Object { [double] $_[3] })
 }
 
 function Click-Row([string] $Label, [int] $Row)
