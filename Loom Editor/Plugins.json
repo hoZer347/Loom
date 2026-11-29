@@ -8,5 +8,10 @@
 		"name": "Corrin Code",
 		"description": "Claude agents in the editor.",
 		"repository": "https://github.com/hoZer347/corrin-code.git"
+	},
+	{
+		"name": "Loom Neural Net",
+		"description": "Neural networks on the GPU, as components.",
+		"repository": "https://github.com/hoZer347/loom-neural-net.git"
 	}
 ]
