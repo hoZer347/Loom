@@ -1,8 +1,7 @@
-import SQLite;
+#include "SQL.h"
 
+#include <cstdio>
 #include <iostream>
-
-#include "sqlite/sqlite3.h"
 
 
 namespace Loom

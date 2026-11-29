@@ -1,15 +1,12 @@
-module;
+#pragma once
 
-#include <stdio.h>
 #include "sqlite/sqlite3.h"
 
-export module SQLite;
-
-import <string>;
+#include <string>
 
 namespace Loom
 {
-	export struct SQLDB
+	struct SQLDB final
 	{
 		// C++ Wrapper for SQLite3
 		// Might be expanded to incorporate more functionality
