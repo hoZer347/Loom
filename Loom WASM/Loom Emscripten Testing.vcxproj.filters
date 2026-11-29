@@ -300,6 +300,9 @@
     <ClInclude Include="Asset.h">
       <Filter>Serialization</Filter>
     </ClInclude>
+    <ClInclude Include="FileBacked.h">
+      <Filter>Serialization</Filter>
+    </ClInclude>
     <ClInclude Include="Serial.h">
       <Filter>Serialization</Filter>
     </ClInclude>

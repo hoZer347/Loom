@@ -101,7 +101,7 @@ namespace Loom
 		const std::string key = PluginUpdates::KeyOf(plugin);
 		const std::optional<Plugins::Freshness> freshness = m_updates.Find(plugin);
 		const std::string pull = freshness && freshness->behind > 0 ? Plugins::PullCommand(plugin.source) : std::string();
-		const std::string build = Plugins::BuildCommand(plugin.source, callbacks.engineRoot());
+		const std::string build = Plugins::BuildCommand(plugin.source, callbacks.engineRoot(), callbacks.userFolder());
 
 		m_updateFailures.erase(key);
 

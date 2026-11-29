@@ -102,7 +102,7 @@ namespace Loom
 
 		// Command lines for HiddenProcess. Empty where the platform cannot run them (non-Windows: Build/Install).
 		static std::string DownloadCommand(const std::string& repository, const std::filesystem::path& destination);
-		static std::string BuildCommand(const std::filesystem::path& source, const std::string& engine_root);
+		static std::string BuildCommand(const std::filesystem::path& source, const std::string& engine_root, const std::filesystem::path& extensions);
 
 		// Git command lines for HiddenProcess, run on source. Empty where the platform cannot run them.
 		// Fetch never prompts for credentials. LastCommit prints the unix seconds of HEAD's committer

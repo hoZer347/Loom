@@ -71,6 +71,9 @@
     <ClCompile Include="ProjectAssets Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
+    <ClCompile Include="FileBacked Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
     <ClCompile Include="FileTypes Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
@@ -192,6 +195,9 @@
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="PreVertex Tests.cpp">
+      <Filter>Tests</Filter>
+    </ClCompile>
+    <ClCompile Include="Compute Buffer Tests.cpp">
       <Filter>Tests</Filter>
     </ClCompile>
     <ClCompile Include="Compute Tests.cpp">

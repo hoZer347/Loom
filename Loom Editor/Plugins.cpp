@@ -400,10 +400,16 @@ namespace Loom
 		return "git clone --depth 1 --recurse-submodules \"" + repository + "\" " + Quoted(destination);
 	};
 
-	std::string Plugins::BuildCommand(const std::filesystem::path& source, const std::string& engine_root)
+	std::string Plugins::BuildCommand(const std::filesystem::path& source, const std::string& engine_root, const std::filesystem::path& extensions)
 	{
 #ifdef _WIN32
-		return std::string(powershell) + "-File " + Quoted(source / build_script) + " -LoomRoot " + Quoted(engine_root);
+		const std::string steps =
+			"$ErrorActionPreference = 'Stop'; $script = " + SingleQuoted(source / build_script) + "; " +
+			"$arguments = @{ LoomRoot = " + SingleQuoted(engine_root) + " }; " +
+			"if ((Get-Command -Name $script).Parameters.ContainsKey('Extensions')) { $arguments.Extensions = " + SingleQuoted(extensions) + " }; " +
+			"& $script @arguments; exit $LASTEXITCODE";
+
+		return std::string(powershell) + "-Command \"" + steps + "\"";
 #else
 		return "";
 #endif

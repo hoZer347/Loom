@@ -211,16 +211,17 @@ namespace Loom
 			DrawUpdate(plugin, callbacks);
 			ImGui::TableNextColumn();
 
-			bool in_project = plugin.project || plugin.user;
+			const bool everywhere = plugin.user && plugin.source.empty();
+			bool in_project = plugin.project || everywhere;
 
-			ImGui::BeginDisabled(busy || !has_project || plugin.user);
+			ImGui::BeginDisabled(busy || !has_project || everywhere);
 
 			if (ImGui::Checkbox("##project", &in_project))
 				SetInProject(plugin, in_project, callbacks);
 
 			ImGui::EndDisabled();
 
-			if (plugin.user && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
+			if (everywhere && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_ForTooltip))
 				ImGui::SetTooltip("Loads in every project");
 
 			ImGui::TableNextColumn();
@@ -242,6 +243,7 @@ namespace Loom
 	void PluginsPanel::DrawBrowse(const Callbacks& callbacks)
 	{
 		const bool busy = IsBusy();
+		const bool has_project = !callbacks.projectFile().empty();
 		const float download_width = ButtonWidth("Download");
 		const ImGuiStyle& style = ImGui::GetStyle();
 
@@ -263,7 +265,8 @@ namespace Loom
 				ImGui::PopTextWrapPos();
 				ImGui::TableNextColumn();
 
-				const bool installed = IsInstalled(listing.name);
+				const Plugins::Plugin* const downloaded = Downloaded(listing.name);
+				const bool installed = downloaded && (downloaded->project || !has_project);
 
 				ImGui::BeginDisabled(installed || busy);
 
@@ -367,9 +370,15 @@ namespace Loom
 		std::cerr << "Plugins: " << message << std::endl;
 	};
 
-	bool PluginsPanel::IsInstalled(const std::string& name) const
+	const Plugins::Plugin* PluginsPanel::Downloaded(const std::string& name) const
 	{
-		return std::ranges::any_of(m_installed, [&name](const Plugins::Plugin& plugin) { return SameName(plugin.name, name); });
+		const auto found = std::ranges::find_if(m_installed, [&name](const Plugins::Plugin& plugin)
+		{
+			return !plugin.source.empty()
+				&& SameName(plugin.source.filename().string(), name);
+		});
+
+		return found == m_installed.end() ? nullptr : &*found;
 	};
 
 	void PluginsPanel::AddLibrary(const std::filesystem::path& library, const Callbacks& callbacks)
@@ -403,7 +412,7 @@ namespace Loom
 			return;
 		};
 
-		const std::string command = Plugins::BuildCommand(source, callbacks.engineRoot());
+		const std::string command = Plugins::BuildCommand(source, callbacks.engineRoot(), callbacks.userFolder());
 
 		Enqueue({
 			"Building " + source.filename().string(),
@@ -424,12 +433,27 @@ namespace Loom
 		};
 
 		const std::filesystem::path destination = Plugins::SourceFolder(callbacks.userFolder(), name);
+
+		if (const Plugins::Plugin* const downloaded = Downloaded(name))
+		{
+			if (!downloaded->project && !callbacks.projectFile().empty())
+				SetInProject(*downloaded, true, callbacks);
+
+			return;
+		};
+
 		const std::string download = Plugins::DownloadCommand(repository, destination);
-		const std::string build = Plugins::BuildCommand(destination, callbacks.engineRoot());
+		const std::string build = Plugins::BuildCommand(destination, callbacks.engineRoot(), callbacks.userFolder());
+
+		const std::filesystem::path project_file = callbacks.projectFile();
+
+		const std::string install = project_file.empty()
+			? std::string()
+			: Plugins::InstallCommand(destination, project_file.parent_path(), false);
 
 		Enqueue({
 			"Downloading " + name,
-			[destination, download, build](const Report& report, const std::atomic<bool>& abort)
+			[destination, download, build, install](const Report& report, const std::atomic<bool>& abort)
 			{
 				std::error_code code;
 
@@ -442,12 +466,27 @@ namespace Loom
 					return false;
 				};
 
-				return HiddenProcess::Run(build, report, &abort);
+				if (!HiddenProcess::Run(build, report, &abort))
+					return false;
+
+				return install.empty() || HiddenProcess::Run(install, report, &abort);
 			},
-			[this, destination](bool succeeded, const Callbacks& finished)
+			[this, destination, install](bool succeeded, const Callbacks& finished)
 			{
-				if (succeeded)
-					Reload(destination, finished);
+				if (!succeeded)
+					return;
+
+				Reload(destination, finished);
+
+				if (install.empty())
+					return;
+
+				for (const Plugins::Plugin& plugin : m_installed)
+					if (SameFolder(plugin.source, destination))
+						EditProject(plugin, true, finished);
+
+				finished.compileScripts();
+				m_stale = true;
 			} });
 	};
 
@@ -462,20 +501,8 @@ namespace Loom
 
 		Enqueue({
 			"Removing " + plugin.name,
-			[plugin, user_folder, uninstall](const Report& report, const std::atomic<bool>& abort)
-			{
-				if (!uninstall.empty() && !HiddenProcess::Run(uninstall, report, &abort))
-					return false;
-
-				std::string error;
-
-				if (Plugins::Remove(plugin, user_folder, &error))
-					return true;
-
-				report(error);
-				return false;
-			},
-			[this, plugin](bool succeeded, const Callbacks& finished)
+			[uninstall](const Report& report, const std::atomic<bool>& abort) { return uninstall.empty() || HiddenProcess::Run(uninstall, report, &abort); },
+			[this, plugin, user_folder, uninstall](bool succeeded, const Callbacks& finished)
 			{
 				if (!succeeded)
 					return;
@@ -486,7 +513,22 @@ namespace Loom
 				if (plugin.project)
 					EditProject(plugin, false, finished);
 
-				m_stale = true;
+				if (!uninstall.empty())
+					finished.compileScripts();
+
+				Enqueue({
+					"Deleting " + plugin.name,
+					[plugin, user_folder](const Report& report, const std::atomic<bool>&)
+					{
+						std::string error;
+
+						if (Plugins::Remove(plugin, user_folder, &error))
+							return true;
+
+						report(error);
+						return false;
+					},
+					[this](bool, const Callbacks&) { m_stale = true; } });
 			} });
 	};
 
@@ -499,10 +541,13 @@ namespace Loom
 		Enqueue({
 			"Project: " + plugin.name,
 			[install](const Report& report, const std::atomic<bool>& abort) { return install.empty() || HiddenProcess::Run(install, report, &abort); },
-			[this, plugin, enable](bool succeeded, const Callbacks& finished)
+			[this, plugin, enable, install](bool succeeded, const Callbacks& finished)
 			{
 				if (succeeded)
 					EditProject(plugin, enable, finished);
+
+				if (succeeded && !install.empty())
+					finished.compileScripts();
 
 				m_stale = true;
 			} });

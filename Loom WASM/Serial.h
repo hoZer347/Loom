@@ -4,6 +4,7 @@
 #include "Macro Helpers.h"
 
 #include "Asset.h"
+#include "FileBacked.h"
 #include "SerializedField.h"
 
 #include "Utilities/Attributes.h"
@@ -11,6 +12,7 @@
 #include "glm/glm.hpp"
 #include "glm/gtc/type_ptr.hpp"
 
+#include <concepts>
 #include <functional>
 #include <initializer_list>
 #include <span>
@@ -131,6 +133,7 @@ namespace Loom
 		else if constexpr (std::is_same_v<T, StateReference>)		return FieldType::State;
 		else if constexpr (std::is_same_v<T, Attribute<float>>)	return FieldType::AttributeFloat;
 		else if constexpr (std::is_same_v<T, Attribute<int>>)		return FieldType::AttributeInt;
+		else if constexpr (std::derived_from<T, FileBacked>)		return FieldType::FileBacked;
 		else if constexpr (std::is_pointer_v<T>)					return FieldType::Reference;
 		else static_assert(sizeof(T) == 0, "Serial<T> has no scene-format type for this member");
 	};
@@ -322,13 +325,15 @@ namespace Loom
 				RegisterSerialField(FieldType::Asset, Data(), nullptr, nullptr, nullptr, name.value, T::fileExtensions);
 			else if constexpr (FieldTypeOf<T>() == FieldType::AssetList)
 				RegisterSerialField(FieldType::AssetList, Data(), nullptr, nullptr, nullptr, name.value, T::listExtensions);
+			else if constexpr (FieldTypeOf<T>() == FieldType::FileBacked)
+				RegisterSerialField(FieldType::FileBacked, Data(), nullptr, nullptr, nullptr, name.value, T::fileBackedExtensions);
 			else RegisterSerialField(FieldTypeOf<T>(), Data(), nullptr, nullptr, nullptr, name.value);
 		};
 
 		// The vector types are written out of their components, so the field
 		// points at those rather than at the struct around them, an Asset or
-		// MultilineText out of the string it is, and an AssetList out of its
-		// vector of them.
+		// MultilineText out of the string it is, an AssetList out of its
+		// vector of them, and a FileBacked value out of the FileBacked in it.
 		void* Data()
 		{
 			constexpr FieldType type = FieldTypeOf<T>();
@@ -342,6 +347,8 @@ namespace Loom
 				return static_cast<std::string*>(&m_value);
 			else if constexpr (type == FieldType::AssetList)
 				return static_cast<std::vector<std::string>*>(&m_value);
+			else if constexpr (type == FieldType::FileBacked)
+				return static_cast<FileBacked*>(&m_value);
 			else return &m_value;
 		};
 

@@ -4,6 +4,7 @@
 #include "EditorFileDialogs.h"
 #include "EditorGui.h"
 #include "EditorIcons.h"
+#include "FileBacked.h"
 #include "FileTab.h"
 #include "EditorTheme.h"
 #include "ModelImporter.h"
@@ -27,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <map>
@@ -2379,8 +2381,11 @@ namespace Loom
 
 	bool Editor::DrawAssetField(const SerializedField& field)
 	{
-		std::string& path = *(std::string*)field.data;
+		return DrawAssetField(field, *(std::string*)field.data);
+	};
 
+	bool Editor::DrawAssetField(const SerializedField& field, std::string& path)
+	{
 		const bool folder = field.extensions.empty();
 		const auto icon_of = [folder](const std::string& file)
 		{
@@ -2525,6 +2530,64 @@ namespace Loom
 		};
 
 		EndPicker();
+
+		return changed;
+	};
+
+	bool Editor::DrawFileBackedField(const std::vector<LoomObject*>& objects, size_t index)
+	{
+		const SerializedField& field = objects.front()->GetFields()[index];
+		const float value_x = ImGui::GetCursorPosX();
+
+		bool changed = DrawAssetField(field, ((FileBacked*)field.data)->path);
+
+		const auto each_value = [&objects, index](const auto& act)
+		{
+			for (LoomObject* object : objects)
+				act(*(FileBacked*)object->GetFields()[index].data);
+		};
+
+		const bool unnamed = std::any_of(
+			objects.begin(),
+			objects.end(),
+			[index](const LoomObject* object) { return ((const FileBacked*)object->GetFields()[index].data)->path.empty(); });
+
+		const float button_width = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+
+		ImGui::SetCursorPosX(value_x);
+
+		ImGui::BeginDisabled(unnamed);
+
+		if (ImGui::Button("Save", ImVec2(button_width, 0.0f)))
+			each_value([](FileBacked& value)
+			{
+				try
+				{
+					value.Save(value.path);
+				}
+				catch (const std::exception& error)
+				{
+					std::cerr << "FileBacked: could not save " << value.path << ": " << error.what() << std::endl;
+				};
+			});
+
+		ImGui::SameLine();
+
+		if (ImGui::Button("Load", ImVec2(-FLT_MIN, 0.0f)))
+			each_value([&changed](FileBacked& value)
+			{
+				try
+				{
+					value.Load(value.path);
+					changed = true;
+				}
+				catch (const std::exception& error)
+				{
+					std::cerr << "FileBacked: could not load " << value.path << ": " << error.what() << std::endl;
+				};
+			});
+
+		ImGui::EndDisabled();
 
 		return changed;
 	};

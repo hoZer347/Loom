@@ -4,17 +4,21 @@
 
 .DESCRIPTION
     Opens this slot's Release editor on a Win32 desktop of its own, with
-    LOCALAPPDATA and TEMP moved to a scratch folder. The extensions folder holds
-    the fixture and a manifest naming a second build of it outside the folder.
+    LOCALAPPDATA and TEMP moved to a scratch folder, and --extensions naming a
+    folder apart from LOCALAPPDATA's. The extensions folder holds the fixture
+    and a manifest naming a second build of it outside the folder.
     The panel must be in the Window menu and list both. Ticking Project on the
     manifest's plugin must run its install.ps1, add an extension= line to the
     .loomproject and load it; unticking must undo all three. Removing the
     fixture must delete it and free its panel. Downloading from a local git
-    repository must clone it under Sources, run its update-extension.ps1 and
-    load what it installs, and removing that must delete the clone. Adding a
-    library through Add must copy it into the extensions folder and load it.
+    repository must clone it under Sources, run its update-extension.ps1 with
+    the editor's extensions folder, and load what it installs there; removing
+    that must delete the clone. Adding a library through Add must copy it into
+    the extensions folder and load it.
     Removing a plugin in the project must run its install.ps1 -Uninstall and
-    take its extension= line out. A download committed to after it was built,
+    take its extension= line out. The download's install.ps1 writes a script
+    component, which the editor must compile in, and compile out once it is
+    taken out of the project. A download committed to after it was built,
     or behind its remote, must offer Update; Update and Update All must run its
     update-extension.ps1, fast-forward it and leave no Update behind, and a
     failing build must be reported.
@@ -35,20 +39,23 @@ $Fixture = Join-Path $PSScriptRoot 'Extension Fixture\Reload Fixture.vcxproj'
 $Scratch = Join-Path ([IO.Path]::GetTempPath()) "loom-plugins-panel-$PID"
 $AppData = Join-Path $Scratch 'AppData'
 $TempFolder = Join-Path $Scratch 'Temp'
-$Extensions = Join-Path $AppData 'Loom\Extensions'
+$Extensions = Join-Path $Scratch 'Extensions'
+$DefaultExtensions = Join-Path $AppData 'Loom\Extensions'
 $Project = Join-Path $Scratch 'Game'
 $ProjectFile = Join-Path $Project 'Game.loomproject'
 $Elsewhere = Join-Path $Scratch 'Elsewhere'
 $ToolSource = Join-Path $Scratch 'Tool Source'
-$Repository = Join-Path $Scratch 'fixture-repo'
-$RepositoryName = 'fixture-repo'
+$RepositoryName = 'Loom Neural Net'
+$Repository = Join-Path $Scratch $RepositoryName
 $Sources = Join-Path $Extensions "Sources\$RepositoryName"
 $GlobalDll = 'Reload Fixture.dll'
 $ToolName = 'Project Fixture'
 $ToolDll = Join-Path $Elsewhere "$ToolName.dll"
 $ToolLine = 'extension=../Elsewhere/Project Fixture.dll'
 $InstallMarker = Join-Path $Project 'installed.txt'
+$DownloadMarker = Join-Path $Project 'Scripts\Downloaded.hpp'
 $StartSeconds = 60
+$CompileSeconds = 240
 $JobSeconds = 120
 $PollMilliseconds = 250
 $SettleSeconds = 2
@@ -66,10 +73,11 @@ $LibraryDialog = 'Add a Plugin Library##filebrowser'
 $GlobalPanel = 'F Reload Fixture###Reload Fixture'
 $ProjectPanel = 'F Project Fixture###Project Fixture'
 $ProjectBox = '##project'
+$CatalogueRow = 2
 $MenuClicks = 2
 $CommitGapSeconds = 2
 $Committer = @('-c', 'user.name=Loom Tests', '-c', 'user.email=tests@loom.invalid')
-$DownloadDll = Join-Path $Extensions "$RepositoryName.dll"
+$DownloadDll = Join-Path $Sources "Build\$RepositoryName.dll"
 $CpuShare = 0.8
 $BuildJobs = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount * $CpuShare))
 
@@ -170,6 +178,11 @@ function Wait-For([scriptblock] $Until, [string] $What, [int] $Seconds = $JobSec
     throw "No $What within $Seconds seconds. Console: $(Get-ConsoleText)"
 }
 
+function Get-ComponentCount
+{
+    if ((Invoke-Tool 'state') -match 'Scripts: Loaded (\d+) component') { [int] $Matches[1] } else { -1 }
+}
+
 function Invoke-Ui([string] $Script)
 {
     Invoke-Tool 'ui' @{ script = $Script } | Out-Null
@@ -261,13 +274,19 @@ function New-Fixtures
     Set-Content -LiteralPath (Join-Path $Extensions "$ToolName.extension.json") -Value $manifest -Encoding ascii
 
     Set-Content -LiteralPath (Join-Path $Repository 'update-extension.ps1') -Encoding ascii -Value @(
-        'param([Parameter(Mandatory)] [string] $LoomRoot)',
+        'param([Parameter(Mandatory)] [string] $LoomRoot, [string] $Extensions = (Join-Path $env:LOCALAPPDATA ''Loom\Extensions''))',
         '$ErrorActionPreference = ''Stop''',
-        '$extensions = Join-Path $env:LOCALAPPDATA ''Loom\Extensions''',
-        "`$library = Join-Path `$extensions '$RepositoryName.dll'",
+        'New-Item -ItemType Directory -Force $extensions | Out-Null',
+        "`$library = Join-Path `$PSScriptRoot 'Build\$RepositoryName.dll'",
+        'New-Item -ItemType Directory -Force (Split-Path $library) | Out-Null',
         "Copy-Item -LiteralPath '$global' -Destination `$library -Force",
         '(Get-Item -LiteralPath $library).LastWriteTimeUtc = [DateTime]::UtcNow',
-        "@{ Source = `$PSScriptRoot; LoomRoot = `$LoomRoot } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path `$extensions '$RepositoryName.extension.json') -Encoding ascii")
+        "@{ Source = `$PSScriptRoot; LoomRoot = `$LoomRoot; Library = `$library } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path `$extensions '$RepositoryName.extension.json') -Encoding ascii")
+
+    Set-Content -LiteralPath (Join-Path $Repository 'install.ps1') -Encoding ascii -Value @(
+        'param([string] $Project, [switch] $Uninstall)',
+        '$marker = Join-Path $Project ''Scripts\Downloaded.hpp''',
+        'if ($Uninstall) { Remove-Item -LiteralPath $marker } else { New-Item -ItemType Directory -Force (Split-Path $marker) | Out-Null; Set-Content -LiteralPath $marker -Value ''#pragma once'', ''#include "Loom.h"'', ''struct Downloaded final : Loom::Component<Downloaded> { };'' }')
 
     Invoke-Git @('-C', $Repository, 'init', '--quiet')
     Invoke-Git @('-C', $Repository, 'add', '.')
@@ -298,6 +317,8 @@ try
 
     [PluginsDesktop]::Start("Loom plugins panel $port", $Editor, "`"$Editor`" --extensions `"$Extensions`" --mcp $port `"$ProjectFile`"", $Project) | Out-Null
     Wait-For { (Invoke-Tool 'state') -match 'Project: ' } 'editor answering' $StartSeconds
+    Wait-For { (Get-ComponentCount) -ge 0 } 'scripts compiled' $CompileSeconds
+    $components = Get-ComponentCount
 
     Assert-That (Test-Listed $PluginsPanel) 'The Window menu has no Plugins panel.'
     Open-Plugins
@@ -331,6 +352,26 @@ try
     Invoke-Ui "click `"$PluginsId`" `"Download##repository`""
     Wait-For { Test-Path -LiteralPath (Join-Path $Sources 'update-extension.ps1') } 'clone under Sources'
     Wait-For { Test-Listed $GlobalPanel } 'downloaded plugin loaded'
+    Assert-That (-not (Test-Path -LiteralPath $DefaultExtensions)) 'The download''s build wrote to the default extensions folder, not the editor''s.'
+    Wait-For { Test-Path -LiteralPath $DownloadMarker } 'download installed into the open project'
+    Assert-That ((Get-ProjectText) -match 'extension=') 'The download is not in the open project.'
+    Wait-For { (Get-ComponentCount) -eq $components + 1 } 'compile of the script the download installed' $CompileSeconds
+
+    Open-Plugins
+    Invoke-Ui "click `"$PluginsId`" `"Installed`""
+    Wait-For { (Get-Rows 'Remove').Count -eq 2 } 'row for the download'
+    $downloadTop = [double] (Get-Rows 'Remove')[0][3]
+    $box = (Get-Rows $ProjectBox | Sort-Object { [Math]::Abs([double] $_[3] - $downloadTop) })[0]
+    Invoke-Ui ("click {0} {1}" -f ([double] $box[2] + [double] $box[4] / 2), ([double] $box[3] + [double] $box[5] / 2))
+    Wait-For { -not (Test-Path -LiteralPath $DownloadMarker) } 'download taken out of the project'
+    Wait-For { (Get-ComponentCount) -eq $components } 'compile without the script taken out' $CompileSeconds
+
+    Open-Plugins
+    Invoke-Ui "click `"$PluginsId`" `"Browse`""
+    Click-Row 'Download' $CatalogueRow
+    Wait-For { Test-Path -LiteralPath $DownloadMarker } 'download put into a project without it'
+    Wait-For { (Get-ComponentCount) -eq $components + 1 } 'compile of the script put back' $CompileSeconds
+    Assert-That ((Get-ProjectText) -match 'extension=') 'Downloading again did not put the plugin in the project.'
 
     Reopen-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Installed`""
@@ -359,7 +400,7 @@ try
     Assert-That ((Get-ConsoleText) -notmatch 'Plugins: ') 'An update that worked reported a failure.'
 
     Set-Content -LiteralPath (Join-Path $Repository 'update-extension.ps1') -Encoding ascii -Value @(
-        'param([Parameter(Mandatory)] [string] $LoomRoot)',
+        'param([Parameter(Mandatory)] [string] $LoomRoot, [string] $Extensions)',
         'throw "broken fixture build"')
     Invoke-Git @('-C', $Repository, 'add', '.')
     Invoke-Git (@('-C', $Repository) + $Committer + @('commit', '--quiet', '-m', 'Broken build'))
@@ -377,6 +418,8 @@ try
     Wait-For { -not (Test-Path -LiteralPath $Sources) } 'clone deleted'
     Wait-For { -not (Test-Listed $GlobalPanel) } 'removed download freed'
     Assert-That (-not (Test-Path -LiteralPath (Join-Path $Extensions "$RepositoryName.extension.json"))) 'Removing the download left its manifest.'
+    Assert-That (-not (Test-Path -LiteralPath $DownloadMarker)) 'Removing the download did not run its install.ps1 -Uninstall.'
+    Assert-That ((Get-ProjectText) -notmatch 'extension=') 'Removing the download left its extension= line.'
 
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Add`"`nclick `"`" `"Library...`""

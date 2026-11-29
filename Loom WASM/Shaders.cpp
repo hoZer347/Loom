@@ -957,7 +957,7 @@ vec3 LoomSceneNormal(ivec2 pixel)
 
 	#pragma region Loading
 
-	enum class ShaderType { NONE, COMMON, VERTEX, FRAGMENT, SETTINGS };
+	enum class ShaderType { NONE, COMMON, VERTEX, FRAGMENT, SETTINGS, COMPUTE };
 
 	uint32_t Shader::CompileSource(const std::string& file_path)
 	{
@@ -1068,6 +1068,7 @@ vec3 LoomSceneNormal(ivec2 pixel)
 	{
 		m_renderer = programs.renderer;
 		settings = programs.settings;
+		compute = programs.compute;
 		shadow_id = programs.shadow;
 		instanced_id = programs.instanced;
 		shadow_instanced_id = programs.shadowInstanced;
@@ -1304,6 +1305,8 @@ vec3 LoomSceneNormal(ivec2 pixel)
 				current = ShaderType::SETTINGS;
 			else if (line.find(PIXEL_PASS_SECTION) != std::string::npos)
 				throw std::runtime_error(std::string("A pixel pass is a ") + pixel_extension + " file of its own, run by a PixelShader component");
+			else if (line.find(COMPUTE_SECTION) != std::string::npos)
+				current = ShaderType::COMPUTE;
 			else if (current == ShaderType::VERTEX)
 			{
 				const std::optional<std::string> expanded = uvDeclarations.Expand(line, number);
@@ -1332,6 +1335,16 @@ vec3 LoomSceneNormal(ivec2 pixel)
 
 		const ShaderSettings& settings = stages.settings;
 		const std::string common = sections[ShaderType::COMMON].str();
+
+		if (sections.contains(ShaderType::COMPUTE))
+		{
+			if (has_vertex || sections.contains(ShaderType::FRAGMENT))
+				throw std::runtime_error(std::string("A shader with ") + COMPUTE_SECTION + " has no " + VERTEX_SECTION + " or " + FRAGMENT_SECTION);
+
+			stages.compute = common + sections[ShaderType::COMPUTE].str();
+			return stages;
+		};
+
 		const std::string vertex = common + (has_vertex ? sections[ShaderType::VERTEX].str() : EngineCode(DEFAULT_VERTEX));
 		const std::string fragment = common + sections[ShaderType::FRAGMENT].str();
 
@@ -1401,6 +1414,18 @@ vec3 LoomSceneNormal(ivec2 pixel)
 		Programs programs;
 		programs.renderer = renderer->Serial();
 		programs.settings = stages.settings;
+
+		if (!stages.compute.empty())
+		{
+			programs.compute = true;
+			programs.id = renderer->CreateComputeProgram(name, stages.compute);
+
+			variables = ParseShaderVariables(text);
+			shaders[name] = programs;
+
+			return Cached(programs);
+		};
+
 		programs.vertex = stages.vertex;
 		programs.id = renderer->CreateProgram(name, stages.vertex, stages.fragment);
 		renderer->SetPixelated(programs.id, stages.settings.pixelated);
@@ -1455,12 +1480,38 @@ vec3 LoomSceneNormal(ivec2 pixel)
 			return { ShaderMessage{ 0, true, e.what() } };
 		};
 
-		std::string log = Glsl::Compile(stages.vertex, stages.fragment).log;
+		std::vector<Glsl::Program> programs;
 
-		if (stages.settings.shadows)
-			log += Glsl::Compile(stages.shadowVertex, stages.shadowFragment).log;
+		if (!stages.compute.empty())
+			programs.push_back(Glsl::CompileCompute(stages.compute));
+		else
+		{
+			programs.push_back(Glsl::Compile(stages.vertex, stages.fragment));
 
-		return ParseMessages(log);
+			if (stages.settings.shadows)
+				programs.push_back(Glsl::Compile(stages.shadowVertex, stages.shadowFragment));
+		};
+
+		std::string log;
+
+		for (const Glsl::Program& program : programs)
+			log += program.log;
+
+		std::vector<ShaderMessage> messages = ParseMessages(log);
+
+		// What compiles can still bind what no backend sets.
+		for (const Glsl::Program& program : programs)
+			if (program.compiled)
+				try
+				{
+					Glsl::Reflect("the shader", program);
+				}
+				catch (const std::runtime_error& e)
+				{
+					messages.push_back({ 0, true, e.what() });
+				};
+
+		return messages;
 	};
 
 	std::vector<ShaderMessage> Shader::CheckPixel(const std::string& text)

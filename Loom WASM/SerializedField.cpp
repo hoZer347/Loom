@@ -1,5 +1,6 @@
 #include "SerializedField.h"
 
+#include "FileBacked.h"
 #include "GameObject.h"
 #include "LoomObject.h"
 #include "Scene.h"
@@ -14,6 +15,9 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <filesystem>
+#include <iostream>
 #include <iterator>
 #include <limits>
 #include <string>
@@ -236,6 +240,27 @@ namespace Loom
 			return true;
 		};
 
+		// A scene must open even when a file it names is gone or damaged, so a
+		// failed Load is logged and the path is kept for the user to repair.
+		bool ReadFileBacked(FileBacked& value, const std::string& text)
+		{
+			value.path = Unquote(text);
+
+			if (value.path.empty() || !std::filesystem::is_regular_file(value.path))
+				return true;
+
+			try
+			{
+				value.Load(value.path);
+			}
+			catch (const std::exception& error)
+			{
+				std::cerr << "FileBacked: could not load " << value.path << ": " << error.what() << std::endl;
+			};
+
+			return true;
+		};
+
 		#pragma endregion
 	};
 
@@ -341,6 +366,7 @@ namespace Loom
 		case FieldType::String:
 		case FieldType::MultilineText:
 		case FieldType::Asset:	return Quote(*(std::string*)data);
+		case FieldType::FileBacked:	return Quote(((FileBacked*)data)->path);
 		case FieldType::Vec2:	return WriteVector((float*)data, 2);
 		case FieldType::Vec3:	return WriteVector((float*)data, 3);
 		case FieldType::Vec4:	return WriteVector((float*)data, 4);
@@ -505,6 +531,7 @@ namespace Loom
 		case FieldType::String:
 		case FieldType::MultilineText:
 		case FieldType::Asset:	*(std::string*)data = Unquote(text);					return true;
+		case FieldType::FileBacked:	return ReadFileBacked(*(FileBacked*)data, text);
 		case FieldType::Vec2:	return ReadVector(text, (float*)data, 2);
 		case FieldType::Vec3:	return ReadVector(text, (float*)data, 3);
 		case FieldType::Vec4:	return ReadVector(text, (float*)data, 4);

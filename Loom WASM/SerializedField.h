@@ -63,6 +63,12 @@ namespace Loom
 		// of it, and the modifiers over it are runtime only.
 		AttributeFloat,
 		AttributeInt,
+
+		// A value kept in a file of its own, derived from FileBacked and written
+		// as that file's path as an Asset is. Reading loads the file when it
+		// exists. The editor draws the path as an Asset field of its extensions,
+		// with a Save and a Load button.
+		FileBacked,
 	};
 
 	#pragma region Names
@@ -124,7 +130,7 @@ namespace Loom
 
 		#pragma region Names
 
-		// Asset and AssetList fields only: what the files it names may end in, such as
+		// Asset, AssetList and FileBacked fields only: what the files it names may end in, such as
 		// ".shader", the one it is filed under first, or none for a folder.
 		// Copied for the same reason.
 		std::vector<std::string> extensions;

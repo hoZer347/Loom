@@ -167,6 +167,7 @@
     <ClCompile Include="EditorTheme Tests.cpp" />
     <ClCompile Include="AssetTrash Tests.cpp" />
     <ClCompile Include="ProjectAssets Tests.cpp" />
+    <ClCompile Include="FileBacked Tests.cpp" />
     <ClCompile Include="FileTypes Tests.cpp" />
     <ClCompile Include="FolderWatch Tests.cpp" />
     <ClCompile Include="GlslCompiler Tests.cpp" />
@@ -231,6 +232,7 @@
     <ClCompile Include="Shader Variables Tests.cpp" />
     <ClCompile Include="Shaders Tests.cpp" />
     <ClCompile Include="PreVertex Tests.cpp" />
+    <ClCompile Include="Compute Buffer Tests.cpp" />
     <ClCompile Include="Compute Tests.cpp" />
     <ClCompile Include="FogOfWar Tests.cpp" />
     <ClCompile Include="VertexPass Tests.cpp" />

@@ -158,7 +158,7 @@ namespace LoomTests
 
 	// Stands in for the Engine's renderer while it lives, which a test has no
 	// window to open. It hands out handles, records what it is given, and
-	// compiles anything but a fragment stage that says BROKEN. The window is
+	// compiles anything but a fragment or compute stage that says BROKEN. The window is
 	// windowSize, and a colour target the size it was made.
 	struct RecordingRenderer final : Loom::Renderer
 	{
@@ -230,6 +230,51 @@ namespace LoomTests
 
 		void SetTexture(uint32_t, const char* name, uint32_t texture) override { textures[name] = texture; };
 
+		bool SupportsCompute() const override { return true; };
+
+		uint32_t CreateComputeProgram(const std::string& name, const std::string& compute) override
+		{
+			if (compute.find(BROKEN) != std::string::npos)
+				throw std::runtime_error("Shader compile error in " + name);
+
+			computes[name] = compute;
+			return programs[name] = ++m_handles;
+		};
+
+		void Dispatch(uint32_t program, uint32_t, uint32_t, uint32_t) override { dispatched.push_back(program); };
+
+		uint32_t CreateBuffer(size_t size) override
+		{
+			if (!size)
+				return 0;
+
+			m_buffers[++m_handles].assign(size, 0);
+
+			return m_handles;
+		};
+
+		void SetBufferData(uint32_t buffer, const void* data, size_t size, size_t offset) override
+		{
+			const auto found = m_buffers.find(buffer);
+
+			if (found != m_buffers.end() && offset + size <= found->second.size())
+				std::copy_n((const uint8_t*)data, size, found->second.begin() + offset);
+		};
+
+		void ReadBuffer(uint32_t, const BufferHandler&) override { };
+
+		std::vector<uint8_t> ReadBufferNow(uint32_t buffer) override
+		{
+			const auto found = m_buffers.find(buffer);
+
+			return found != m_buffers.end() ? found->second : std::vector<uint8_t>{ };
+		};
+
+		void DestroyBuffer(uint32_t buffer) override { m_buffers.erase(buffer); };
+		void SetBuffer(uint32_t, const char*, uint32_t) override { };
+		uint32_t CreateStorageTexture(int, int) override { return ++m_handles; };
+		void SetImage(uint32_t, const char*, uint32_t) override { };
+
 		void Draw(uint32_t program, uint32_t, const float* vertices, size_t count, uint32_t, Loom::VertexFormat format) override
 		{
 			drawn.push_back(program);
@@ -237,7 +282,12 @@ namespace LoomTests
 			const Loom::VertexLayout layout = m_drawing ? *m_drawing : Loom::VertexLayout(format);
 
 			if (recordVertices)
-				lastVertices.assign(vertices, vertices + count * Loom::FloatsPerVertex(layout));
+			{
+				lastVertices.assign(count * Loom::FloatsPerVertex(layout), 0.0f);
+
+				if (vertices)
+					std::copy_n(vertices, lastVertices.size(), lastVertices.begin());
+			};
 
 			lastFormat = format;
 			lastLayout = layout;
@@ -420,6 +470,10 @@ namespace LoomTests
 		std::vector<uint32_t> deleted;
 		std::vector<uint32_t> destroyedTextures;
 		std::vector<uint32_t> drawn;
+		std::vector<uint32_t> dispatched;
+
+		// Each compute program's stage, by name.
+		std::map<std::string, std::string> computes;
 
 		// Each program given u_viewProjection, as often as it was given it.
 		std::vector<uint32_t> viewed;
@@ -486,6 +540,7 @@ namespace LoomTests
 	private:
 		Renderer* m_previous;
 		uint32_t m_handles = 0;
+		std::map<uint32_t, std::vector<uint8_t>> m_buffers;
 		std::vector<uint32_t> m_targets;
 
 		// The layout of the kept vertices DrawVertices is drawing, if it is.
