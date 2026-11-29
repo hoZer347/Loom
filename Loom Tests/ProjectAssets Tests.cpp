@@ -114,13 +114,31 @@ TEST_SUITE("ProjectAssets")
 		const std::string text = ReadAll(written);
 
 		CHECK(text.find("namespace GameScripts") != std::string::npos);
-		CHECK(text.find("struct Spinner : Loom::Component<Spinner>") != std::string::npos);
+		CHECK(text.find("struct Spinner : Component<Spinner>") != std::string::npos);
 		CHECK(text.find("#include \"Loom.h\"") != std::string::npos);
 		CHECK(text.find("{NAME}") == std::string::npos);
 		CHECK(text.find("{NAMESPACE}") == std::string::npos);
 
 		// Nothing else to edit: the project picks headers up by its glob.
 		CHECK(ReadAll(scripts.project.string()).find("Spinner") == std::string::npos);
+	};
+
+	TEST_CASE("every new script opens its namespace with using namespace Loom")
+	{
+		using Kind = Loom::ProjectAssets::ScriptKind;
+
+		const Kind kinds[] = { Kind::Component, Kind::State, Kind::StateMachine, Kind::DialogueManager, Kind::Test };
+
+		for (const Kind kind : kinds)
+		{
+			const ScriptsProject scripts("loom project assets using loom");
+
+			const std::string text = ReadAll(scripts.Create("Spinner", nullptr, kind));
+
+			CAPTURE(static_cast<int>(kind));
+			CHECK(text.find("namespace GameScripts\n{\n\tusing namespace Loom;\n") != std::string::npos);
+			CHECK(text.find("using namespace Loom;") == text.rfind("using namespace Loom;"));
+		};
 	};
 
 	TEST_CASE("a state is one header, a self-typed State")
@@ -130,7 +148,7 @@ TEST_SUITE("ProjectAssets")
 		const std::string text = ReadAll(scripts.Create("Jumping", nullptr, Loom::ProjectAssets::ScriptKind::State));
 
 		CHECK(text.find("namespace GameScripts") != std::string::npos);
-		CHECK(text.find("struct Jumping : Loom::State<Jumping>") != std::string::npos);
+		CHECK(text.find("struct Jumping : State<Jumping>") != std::string::npos);
 		CHECK(text.find("#include \"Loom.h\"") != std::string::npos);
 		CHECK(text.find("{NAME}") == std::string::npos);
 	};
@@ -142,7 +160,7 @@ TEST_SUITE("ProjectAssets")
 		const std::string text = ReadAll(scripts.Create("Guard", nullptr, Loom::ProjectAssets::ScriptKind::StateMachine));
 
 		CHECK(text.find("namespace GameScripts") != std::string::npos);
-		CHECK(text.find("struct Guard : Loom::StateMachine<Guard>") != std::string::npos);
+		CHECK(text.find("struct Guard : StateMachine<Guard>") != std::string::npos);
 		CHECK(text.find("#include \"Loom.h\"") != std::string::npos);
 		CHECK(text.find("{NAME}") == std::string::npos);
 	};
@@ -154,7 +172,7 @@ TEST_SUITE("ProjectAssets")
 		const std::string text = ReadAll(scripts.Create("Herald", nullptr, Loom::ProjectAssets::ScriptKind::DialogueManager));
 
 		CHECK(text.find("namespace GameScripts") != std::string::npos);
-		CHECK(text.find("struct Herald : Loom::DialogueManager<Herald>") != std::string::npos);
+		CHECK(text.find("struct Herald : DialogueManager<Herald>") != std::string::npos);
 		CHECK(text.find("{NAME}") == std::string::npos);
 	};
 

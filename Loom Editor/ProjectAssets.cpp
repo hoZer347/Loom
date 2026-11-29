@@ -283,7 +283,9 @@ namespace Loom
 
 namespace {NAMESPACE}
 {
-	struct {NAME} : Loom::Component<{NAME}>
+	using namespace Loom;
+
+	struct {NAME} : Component<{NAME}>
 	{
 		void OnAttach() override
 		{
@@ -303,13 +305,15 @@ namespace {NAMESPACE}
 
 namespace {NAMESPACE}
 {
+	using namespace Loom;
+
 	// One step of a state machine's behaviour. Deriving from Loom::State is
 	// all it takes for a StateMachine's Start and Current to offer it.
 	// gameObject is the object the machine is on. Proceed() moves the machine
 	// on to the next queued state, SetState<Other>() straight to another.
-	struct {NAME} : Loom::State<{NAME}>
+	struct {NAME} : State<{NAME}>
 	{
-		void OnEnter(Loom::StateBase* lastState) override
+		void OnEnter(StateBase* lastState) override
 		{
 		};
 
@@ -317,7 +321,7 @@ namespace {NAMESPACE}
 		{
 		};
 
-		void OnExit(Loom::StateBase* nextState) override
+		void OnExit(StateBase* nextState) override
 		{
 		};
 	};
@@ -331,10 +335,12 @@ namespace {NAMESPACE}
 
 namespace {NAMESPACE}
 {
+	using namespace Loom;
+
 	// A component whose behaviour is its states. Deriving from
 	// Loom::StateMachine is all it takes to appear under Add Component's
 	// Custom/StateMachines, with Start and Current to pick its states from.
-	struct {NAME} : Loom::StateMachine<{NAME}>
+	struct {NAME} : StateMachine<{NAME}>
 	{
 		void OnStart() override
 		{
@@ -354,11 +360,13 @@ namespace {NAMESPACE}
 
 namespace {NAMESPACE}
 {
+	using namespace Loom;
+
 	// A component streaming a .dialogue file into the UiText under it.
 	// Deriving from Loom::DialogueManager is all it takes to appear under Add
 	// Component's Custom/Dialogues, and its LOOM_DIALOGUE_BINDING functions are
 	// the commands its scripts can run.
-	struct {NAME} : Loom::DialogueManager<{NAME}>
+	struct {NAME} : DialogueManager<{NAME}>
 	{
 	};
 };
@@ -371,13 +379,15 @@ namespace {NAMESPACE}
 
 namespace {NAMESPACE}
 {
+	using namespace Loom;
+
 	// Each LOOM_TEST is a case in the Tests panel, run between frames.
 	// LOOM_CHECK notes a failure and carries on. Engine::DoTasks makes what
 	// was created so far real, and a scene made here is gone after the case.
 	LOOM_TEST("{NAME} makes a scene")
 	{
-		Loom::Scene scene;
-		Loom::Engine::DoTasks();
+		Scene scene;
+		Engine::DoTasks();
 
 		LOOM_CHECK(scene.GetRoot().GetName() == "Root");
 	};
