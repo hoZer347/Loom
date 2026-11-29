@@ -5864,7 +5864,8 @@ namespace Loom
 			[] { return ProjectTemplate::EngineRoot(); },
 			[this](const std::filesystem::path& library) { m_extensions.Open(library); },
 			[this](const std::filesystem::path& library) { m_extensions.Close(library); },
-			[this](const std::vector<std::string>& files) { SetProjectExtensions(files); } };
+			[this](const std::vector<std::string>& files) { SetProjectExtensions(files); },
+			[this] { CompileForEntries(); } };
 	};
 
 	void Editor::ClickQueued()

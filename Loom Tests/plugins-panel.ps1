@@ -16,7 +16,9 @@
     that must delete the clone. Adding a library through Add must copy it into
     the extensions folder and load it.
     Removing a plugin in the project must run its install.ps1 -Uninstall and
-    take its extension= line out.
+    take its extension= line out. The download's install.ps1 writes a script
+    component, which the editor must compile in, and compile out once it is
+    taken out of the project.
     Throws naming what failed.
     A slot only: the user's Loom refuses, since its settings hold what they
     left open.
@@ -48,8 +50,9 @@ $ToolName = 'Project Fixture'
 $ToolDll = Join-Path $Elsewhere "$ToolName.dll"
 $ToolLine = 'extension=../Elsewhere/Project Fixture.dll'
 $InstallMarker = Join-Path $Project 'installed.txt'
-$DownloadMarker = Join-Path $Project 'downloaded.txt'
+$DownloadMarker = Join-Path $Project 'Scripts\Downloaded.hpp'
 $StartSeconds = 60
+$CompileSeconds = 240
 $JobSeconds = 120
 $PollMilliseconds = 250
 $SettleSeconds = 2
@@ -169,6 +172,11 @@ function Wait-For([scriptblock] $Until, [string] $What, [int] $Seconds = $JobSec
     throw "No $What within $Seconds seconds. Console: $(Get-ConsoleText)"
 }
 
+function Get-ComponentCount
+{
+    if ((Invoke-Tool 'state') -match 'Scripts: Loaded (\d+) component') { [int] $Matches[1] } else { -1 }
+}
+
 function Invoke-Ui([string] $Script)
 {
     Invoke-Tool 'ui' @{ script = $Script } | Out-Null
@@ -261,8 +269,8 @@ function New-Fixtures
 
     Set-Content -LiteralPath (Join-Path $Repository 'install.ps1') -Encoding ascii -Value @(
         'param([string] $Project, [switch] $Uninstall)',
-        '$marker = Join-Path $Project ''downloaded.txt''',
-        'if ($Uninstall) { Remove-Item -LiteralPath $marker } else { Set-Content -LiteralPath $marker -Value ''yes'' }')
+        '$marker = Join-Path $Project ''Scripts\Downloaded.hpp''',
+        'if ($Uninstall) { Remove-Item -LiteralPath $marker } else { New-Item -ItemType Directory -Force (Split-Path $marker) | Out-Null; Set-Content -LiteralPath $marker -Value ''#pragma once'', ''#include "Loom.h"'', ''struct Downloaded final : Loom::Component<Downloaded> { };'' }')
 
     Invoke-Git @('-C', $Repository, 'init', '--quiet')
     Invoke-Git @('-C', $Repository, 'add', '.')
@@ -293,6 +301,8 @@ try
 
     [PluginsDesktop]::Start("Loom plugins panel $port", $Editor, "`"$Editor`" --extensions `"$Extensions`" --mcp $port `"$ProjectFile`"", $Project) | Out-Null
     Wait-For { (Invoke-Tool 'state') -match 'Project: ' } 'editor answering' $StartSeconds
+    Wait-For { (Get-ComponentCount) -ge 0 } 'scripts compiled' $CompileSeconds
+    $components = Get-ComponentCount
 
     Assert-That (Test-Listed $PluginsPanel) 'The Window menu has no Plugins panel.'
     Open-Plugins
@@ -329,6 +339,7 @@ try
     Assert-That (-not (Test-Path -LiteralPath $DefaultExtensions)) 'The download''s build wrote to the default extensions folder, not the editor''s.'
     Wait-For { Test-Path -LiteralPath $DownloadMarker } 'download installed into the open project'
     Assert-That ((Get-ProjectText) -match 'extension=') 'The download is not in the open project.'
+    Wait-For { (Get-ComponentCount) -eq $components + 1 } 'compile of the script the download installed' $CompileSeconds
 
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Installed`""
@@ -337,11 +348,13 @@ try
     $box = (Get-Rows $ProjectBox | Sort-Object { [Math]::Abs([double] $_[3] - $downloadTop) })[0]
     Invoke-Ui ("click {0} {1}" -f ([double] $box[2] + [double] $box[4] / 2), ([double] $box[3] + [double] $box[5] / 2))
     Wait-For { -not (Test-Path -LiteralPath $DownloadMarker) } 'download taken out of the project'
+    Wait-For { (Get-ComponentCount) -eq $components } 'compile without the script taken out' $CompileSeconds
 
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Browse`""
     Click-Row 'Download' $CatalogueRow
     Wait-For { Test-Path -LiteralPath $DownloadMarker } 'download put into a project without it'
+    Wait-For { (Get-ComponentCount) -eq $components + 1 } 'compile of the script put back' $CompileSeconds
     Assert-That ((Get-ProjectText) -match 'extension=') 'Downloading again did not put the plugin in the project.'
 
     Open-Plugins

@@ -475,6 +475,7 @@ namespace Loom
 					if (SameFolder(plugin.source, destination))
 						EditProject(plugin, true, finished);
 
+				finished.compileScripts();
 				m_stale = true;
 			} });
 	};
@@ -491,7 +492,7 @@ namespace Loom
 		Enqueue({
 			"Removing " + plugin.name,
 			[uninstall](const Report& report) { return uninstall.empty() || HiddenProcess::Run(uninstall, report); },
-			[this, plugin, user_folder](bool succeeded, const Callbacks& finished)
+			[this, plugin, user_folder, uninstall](bool succeeded, const Callbacks& finished)
 			{
 				if (!succeeded)
 					return;
@@ -501,6 +502,9 @@ namespace Loom
 
 				if (plugin.project)
 					EditProject(plugin, false, finished);
+
+				if (!uninstall.empty())
+					finished.compileScripts();
 
 				Enqueue({
 					"Deleting " + plugin.name,
@@ -527,10 +531,13 @@ namespace Loom
 		Enqueue({
 			"Project: " + plugin.name,
 			[install](const Report& report) { return install.empty() || HiddenProcess::Run(install, report); },
-			[this, plugin, enable](bool succeeded, const Callbacks& finished)
+			[this, plugin, enable, install](bool succeeded, const Callbacks& finished)
 			{
 				if (succeeded)
 					EditProject(plugin, enable, finished);
+
+				if (succeeded && !install.empty())
+					finished.compileScripts();
 
 				m_stale = true;
 			} });

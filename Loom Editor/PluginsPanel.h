@@ -46,6 +46,9 @@ namespace Loom
 
 			// Gives the editor the open project's extension files, as its file now names them.
 			std::function<void(const std::vector<std::string>& files)> setProjectExtensions;
+
+			// Rebuilds the open project's scripts, after an install script changed its files.
+			std::function<void()> compileScripts;
 		};
 
 		PluginsPanel();
