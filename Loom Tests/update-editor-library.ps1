@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Checks which file update-editor.ps1 judges an extension's staleness on.
+    Checks which file update-editor.ps1 judges an extension's staleness on,
+    and that a source committed after its library was built is rebuilt.
 
 .DESCRIPTION
     Runs only update-editor.ps1's Update-Extensions, against scratch folders and
@@ -50,6 +51,29 @@ function New-Case([string] $Name, [bool] $InFolder, [bool] $InLibrary, [string] 
     Join-Path $source $Mark
 }
 
+# Makes the case's source a repository whose one commit is that many minutes after the editor was built.
+function Set-Commit([string] $Mark, [int] $Minutes)
+{
+    $source = Split-Path $Mark
+    $date = $Editor.LastWriteTimeUtc.AddMinutes($Minutes).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $env:GIT_COMMITTER_DATE = $date
+    $env:GIT_AUTHOR_DATE = $date
+
+    try
+    {
+        & git -C $source init -q
+        if ($LASTEXITCODE -ne 0) { throw "git init failed in $source." }
+        & git -C $source add -A
+        if ($LASTEXITCODE -ne 0) { throw "git add failed in $source." }
+        & git -C $source -c user.name=Test -c user.email=test@example.invalid commit -q -m only
+        if ($LASTEXITCODE -ne 0) { throw "git commit failed in $source." }
+    }
+    finally
+    {
+        Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE
+    }
+}
+
 try
 {
     $Extensions = Join-Path $Scratch 'Extensions'
@@ -67,6 +91,10 @@ try
     $libraryFresh = New-Case 'Library Fresh' $false $true (Join-Path $built 'Library Fresh.dll')
     $libraryMissing = New-Case 'Library Missing' $true $false (Join-Path $built 'Nowhere.dll')
     Remove-Item -LiteralPath (Join-Path $built 'Nowhere.dll') -ErrorAction SilentlyContinue
+    $committedAfter = New-Case 'Committed After' $false $true (Join-Path $built 'Committed After.dll')
+    Set-Commit $committedAfter ($MinutesApart * 2)
+    $committedBefore = New-Case 'Committed Before' $false $true (Join-Path $built 'Committed Before.dll')
+    Set-Commit $committedBefore (-$MinutesApart)
 
     Update-Extensions | Out-Null
 
@@ -76,6 +104,8 @@ try
         'a stale Library, a current folder dll'   = @($libraryStale, $true)
         'a current Library, no folder dll'        = @($libraryFresh, $false)
         'a missing Library'                       = @($libraryMissing, $true)
+        'a source committed after its Library'    = @($committedAfter, $true)
+        'a source committed before its Library'   = @($committedBefore, $false)
     }
 
     foreach ($case in $expected.Keys)

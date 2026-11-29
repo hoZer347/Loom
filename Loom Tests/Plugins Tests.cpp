@@ -7,9 +7,11 @@
 #include "Plugins.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,7 +96,27 @@ namespace
 		return a.lexically_normal() == b.lexically_normal();
 	};
 
+	constexpr long long EDITOR_TIME = 1'800'000'000;
+	constexpr long long AN_HOUR = 3600;
+
+	std::chrono::sys_seconds Seconds(const long long since_epoch)
+	{
+		return std::chrono::sys_seconds(std::chrono::seconds(since_epoch));
+	};
+
 #ifdef _WIN32
+	constexpr const char* COMMIT = "-c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m ";
+
+	std::string Quote(const std::filesystem::path& path)
+	{
+		return "\"" + path.string() + "\"";
+	};
+
+	std::string Git(const std::filesystem::path& folder)
+	{
+		return "git -C " + Quote(folder) + " ";
+	};
+
 	bool Run(const std::string& command_line, std::string* output = nullptr)
 	{
 		return Loom::HiddenProcess::Run(
@@ -470,6 +492,118 @@ TEST_SUITE("Plugins")
 
 	#pragma endregion
 
+	#pragma region Updates
+
+	TEST_CASE("a plugin is up to date when built after its editor and its source's last commit, and not behind")
+	{
+		Loom::Plugins::Freshness freshness;
+		freshness.editor = Seconds(EDITOR_TIME);
+		freshness.commit = Seconds(EDITOR_TIME);
+		freshness.library = Seconds(EDITOR_TIME + AN_HOUR);
+
+		CHECK(Loom::Plugins::UpdateReason(freshness).empty());
+	};
+
+	TEST_CASE("a plugin with no library is not built, whatever else holds")
+	{
+		Loom::Plugins::Freshness freshness;
+		freshness.editor = Seconds(EDITOR_TIME);
+		freshness.behind = 3;
+
+		CHECK(Loom::Plugins::UpdateReason(freshness) == "Not built");
+	};
+
+	TEST_CASE("a plugin behind its remote says by how many commits, before anything local")
+	{
+		Loom::Plugins::Freshness freshness;
+		freshness.editor = Seconds(EDITOR_TIME + AN_HOUR);
+		freshness.library = Seconds(EDITOR_TIME);
+		freshness.behind = 1;
+
+		CHECK(Loom::Plugins::UpdateReason(freshness) == "1 commit behind its remote");
+
+		freshness.behind = 206;
+
+		CHECK(Loom::Plugins::UpdateReason(freshness) == "206 commits behind its remote");
+	};
+
+	TEST_CASE("a source committed after its library was built needs an update, even when the editor is older")
+	{
+		Loom::Plugins::Freshness freshness;
+		freshness.editor = Seconds(EDITOR_TIME - AN_HOUR);
+		freshness.library = Seconds(EDITOR_TIME);
+		freshness.commit = Seconds(EDITOR_TIME + AN_HOUR);
+
+		CHECK(Loom::Plugins::UpdateReason(freshness) == "Source changed since it was built");
+	};
+
+	TEST_CASE("a library built before the editor needs an update, with or without a repository")
+	{
+		Loom::Plugins::Freshness freshness;
+		freshness.editor = Seconds(EDITOR_TIME + AN_HOUR);
+		freshness.library = Seconds(EDITOR_TIME);
+
+		CHECK(Loom::Plugins::UpdateReason(freshness) == "Built before this editor");
+
+		freshness.commit = Seconds(EDITOR_TIME - AN_HOUR);
+
+		CHECK(Loom::Plugins::UpdateReason(freshness) == "Built before this editor");
+	};
+
+	TEST_CASE("a library's write time is read, and a missing one has none")
+	{
+		const TempFolder temp;
+		const std::filesystem::path library = temp.path / (std::string("Alpha") + LIBRARY_EXTENSION);
+		WriteFile(library, "x");
+
+		const auto written = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(library));
+		const std::optional<std::chrono::sys_seconds> read = Loom::Plugins::WriteTime(library);
+
+		REQUIRE(read.has_value());
+		CHECK(*read == std::chrono::floor<std::chrono::seconds>(written));
+		CHECK_FALSE(Loom::Plugins::WriteTime(temp.path / "Missing.dll").has_value());
+	};
+
+	TEST_CASE("a library's source is the nearest folder above it holding update-extension.ps1")
+	{
+		const TempFolder temp;
+		const std::filesystem::path source = temp.path / "Corrin Code";
+		const std::filesystem::path library = source / "Build" / "Loom Extension" / (std::string("Corrin Code Loom") + LIBRARY_EXTENSION);
+		WriteFile(temp.path / "update-extension.ps1", "");
+		WriteFile(source / "update-extension.ps1", "");
+		WriteFile(library, "x");
+
+		CHECK(Same(Loom::Plugins::SourceOf(library), source));
+	};
+
+	TEST_CASE("a library with no update-extension.ps1 above it has no source")
+	{
+		const TempFolder temp;
+		const std::filesystem::path library = temp.path / "Loose" / (std::string("Alpha") + LIBRARY_EXTENSION);
+		WriteFile(library, "x");
+
+		CHECK(Loom::Plugins::SourceOf(library).empty());
+	};
+
+	TEST_CASE("a project extension with no manifest finds its source above its library")
+	{
+		const TempFolder temp;
+		const std::filesystem::path source = temp.path / "Corrin Code";
+		const std::filesystem::path library = source / "Build" / "Loom Extension" / (std::string("Corrin Code Loom") + LIBRARY_EXTENSION);
+		WriteFile(source / "update-extension.ps1", "");
+		WriteFile(library, "x");
+		std::filesystem::create_directories(temp.path / "Extensions");
+
+		const std::vector<Loom::Plugins::Plugin> plugins = Loom::Plugins::Installed(temp.path / "Extensions", { library.string() });
+
+		REQUIRE(plugins.size() == 1);
+		CHECK(plugins[0].project);
+		CHECK(plugins[0].manifest.empty());
+		CHECK(Same(plugins[0].source, source));
+	};
+
+	#pragma endregion
+
 #ifdef _WIN32
 	#pragma region Commands
 
@@ -544,6 +678,63 @@ TEST_SUITE("Plugins")
 
 		CHECK(Run(Loom::Plugins::InstallCommand(temp.path, temp.path / "Game", false)));
 		CHECK_FALSE(std::filesystem::exists(marker));
+	};
+
+	TEST_CASE("a repository reports its last commit, how far behind its upstream it is, and fast-forwards")
+	{
+		const TempFolder temp;
+		const std::filesystem::path origin = temp.path / "Origin";
+		const std::filesystem::path clone = temp.path / "Clone";
+
+		REQUIRE(Run("git init -q -b main " + Quote(origin)));
+		REQUIRE(Run(Git(origin) + COMMIT + "first"));
+		REQUIRE(Run("git clone -q " + Quote(origin) + " " + Quote(clone)));
+		REQUIRE(Run(Git(origin) + COMMIT + "second"));
+		REQUIRE(Run(Git(origin) + COMMIT + "third"));
+
+		std::string behind;
+		REQUIRE(Run(Loom::Plugins::BehindCommand(clone), &behind));
+		CHECK(std::stoi(behind) == 0);
+
+		REQUIRE(Run(Loom::Plugins::FetchCommand(clone)));
+		behind.clear();
+		REQUIRE(Run(Loom::Plugins::BehindCommand(clone), &behind));
+		CHECK(std::stoi(behind) == 2);
+
+		std::string last;
+		std::string expected;
+		REQUIRE(Run(Loom::Plugins::LastCommitCommand(clone), &last));
+		REQUIRE(Run(Git(clone) + "log -1 --format=%ct", &expected));
+		CHECK(std::stoll(last) == std::stoll(expected));
+
+		REQUIRE(Run(Loom::Plugins::PullCommand(clone)));
+		behind.clear();
+		REQUIRE(Run(Loom::Plugins::BehindCommand(clone), &behind));
+		CHECK(std::stoi(behind) == 0);
+	};
+
+	TEST_CASE("a repository with commits of its own cannot fast-forward onto its upstream")
+	{
+		const TempFolder temp;
+		const std::filesystem::path origin = temp.path / "Origin";
+		const std::filesystem::path clone = temp.path / "Clone";
+
+		REQUIRE(Run("git init -q -b main " + Quote(origin)));
+		REQUIRE(Run(Git(origin) + COMMIT + "first"));
+		REQUIRE(Run("git clone -q " + Quote(origin) + " " + Quote(clone)));
+		REQUIRE(Run(Git(origin) + COMMIT + "theirs"));
+		REQUIRE(Run(Git(clone) + COMMIT + "ours"));
+		REQUIRE(Run(Loom::Plugins::FetchCommand(clone)));
+
+		CHECK_FALSE(Run(Loom::Plugins::PullCommand(clone)));
+	};
+
+	TEST_CASE("a folder that is not a repository fails the git commands rather than reporting nothing to do")
+	{
+		const TempFolder temp;
+
+		CHECK_FALSE(Run(Loom::Plugins::LastCommitCommand(temp.path)));
+		CHECK_FALSE(Run(Loom::Plugins::BehindCommand(temp.path)));
 	};
 
 	TEST_CASE("a failing install fails")
