@@ -39,6 +39,12 @@ namespace
 
 TEST_SUITE("Precompiled")
 {
+	TEST_CASE("a source's __FILE__ is its full path, so the engine's files are found from it")
+	{
+		CHECK(std::filesystem::path(__FILE__).is_absolute());
+		CHECK(std::filesystem::exists(PRECOMPILED));
+	};
+
 	TEST_CASE("precompiled headers hold no header of the engine")
 	{
 		size_t headers = 0;

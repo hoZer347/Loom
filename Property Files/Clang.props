@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Import this after Microsoft.Cpp.Default.props. It builds with clang-cl through Visual Studio's
      ClangCL toolset, on %LOCALAPPDATA%\llvm-<LoomLlvmVersion> when it is there, else Visual Studio's
-     own LLVM, and compiles on 80% of the logical processors. -->
+     own LLVM, and compiles on 80% of the logical processors. Sources go to clang-cl by full path, since
+     it ignores /FC and __FILE__ would otherwise keep the path as the project spells it. -->
 <Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup>
     <PlatformToolset>ClangCL</PlatformToolset>
@@ -12,4 +13,12 @@
     <LoomCpuShare>0.8</LoomCpuShare>
     <CL_MPCount>$([System.Math]::Max(1, $([System.Math]::Floor($([MSBuild]::Multiply($([System.Environment]::ProcessorCount), $(LoomCpuShare)))))))</CL_MPCount>
   </PropertyGroup>
+  <Target Name="LoomFullPathSources" BeforeTargets="PrepareForBuild">
+    <ItemGroup>
+      <LoomFullPathSource Include="@(ClCompile->'%(FullPath)')" />
+      <ClCompile Remove="@(ClCompile)" />
+      <ClCompile Include="@(LoomFullPathSource)" />
+      <LoomFullPathSource Remove="@(LoomFullPathSource)" />
+    </ItemGroup>
+  </Target>
 </Project>
