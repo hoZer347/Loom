@@ -134,8 +134,13 @@ function Update-Extensions
             $committed = [DateTime]::MinValue
             if ($extension.Source -and (Test-Path -LiteralPath $extension.Source))
             {
+                # A native command's stderr would otherwise raise under Stop when the source is no repository.
+                $previous = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
                 $seconds = & git -C $extension.Source log -1 --format=%ct 2>$null | Select-Object -First 1
-                if ($LASTEXITCODE -eq 0 -and $seconds -match '^\d+$') { $committed = [DateTimeOffset]::FromUnixTimeSeconds([long]$seconds).UtcDateTime }
+                $exit = $LASTEXITCODE
+                $ErrorActionPreference = $previous
+                if ($exit -eq 0 -and $seconds -match '^\d+$') { $committed = [DateTimeOffset]::FromUnixTimeSeconds([long]$seconds).UtcDateTime }
             }
 
             if ($library.LastWriteTimeUtc -ge $committed) { continue }
