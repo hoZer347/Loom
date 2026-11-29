@@ -491,7 +491,15 @@ namespace Loom
 		if (code)
 			return std::nullopt;
 
-		return std::chrono::floor<std::chrono::seconds>(std::chrono::clock_cast<std::chrono::system_clock>(written));
+#if defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L
+		const std::chrono::system_clock::time_point system_time = std::chrono::clock_cast<std::chrono::system_clock>(written);
+#else
+		// libc++ has no clock_cast; the two clocks' offset now stands in for it.
+		const std::chrono::system_clock::time_point system_time = std::chrono::system_clock::now()
+			+ std::chrono::duration_cast<std::chrono::system_clock::duration>(written - std::filesystem::file_time_type::clock::now());
+#endif
+
+		return std::chrono::floor<std::chrono::seconds>(system_time);
 	};
 
 	std::filesystem::path Plugins::SourceOf(const std::filesystem::path& library)
