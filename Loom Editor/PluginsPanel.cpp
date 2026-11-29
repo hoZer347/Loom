@@ -37,7 +37,7 @@ namespace Loom
 		constexpr size_t failure_lines = 20;
 		constexpr size_t kept_lines = 200;
 
-		constexpr int installed_columns = 3;
+		constexpr int installed_columns = 4;
 		constexpr int browse_columns = 2;
 
 		bool SameName(const std::string& a, const std::string& b)
@@ -139,14 +139,7 @@ namespace Loom
 	{
 		if (m_running)
 		{
-			std::string last;
-
-			{
-				const std::lock_guard<std::mutex> lock(m_mutex);
-
-				if (!m_lines.empty())
-					last = m_lines.back();
-			};
+			const std::string last = LastLine();
 
 			ImGui::TextUnformatted(m_running->title.c_str());
 
@@ -173,6 +166,13 @@ namespace Loom
 			ImGui::OpenPopup(add_popup);
 
 		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!AnyUpdate());
+
+		if (ImGui::Button("Update All"))
+			UpdateAll(callbacks);
+
+		ImGui::EndDisabled();
 
 		if (ImGui::BeginPopup(add_popup))
 		{
@@ -190,6 +190,7 @@ namespace Loom
 
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Plugin", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Update", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableSetupColumn("Project", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableHeadersRow();
@@ -204,6 +205,8 @@ namespace Loom
 			ImGui::TableNextColumn();
 			ImGui::TextUnformatted(plugin.name.c_str());
 			ImGui::SetItemTooltip("%s", plugin.library.string().c_str());
+			ImGui::TableNextColumn();
+			DrawUpdate(plugin, callbacks);
 			ImGui::TableNextColumn();
 
 			bool in_project = plugin.project || plugin.user;
@@ -340,15 +343,20 @@ namespace Loom
 
 	void PluginsPanel::Rescan(const Callbacks& callbacks)
 	{
-		const std::filesystem::path project_file = callbacks.projectFile();
-		std::vector<std::string> project_extensions;
-
-		if (!project_file.empty())
-			project_extensions = Plugins::ProjectExtensions(ReadText(project_file), project_file.parent_path());
-
-		m_installed = Plugins::Installed(callbacks.userFolder(), project_extensions);
+		m_installed = Plugins::Installed(callbacks.userFolder(), ProjectExtensions(callbacks));
 		m_catalogue = Plugins::Catalogue(Plugins::CatalogueFile(callbacks.engineRoot()));
 		m_stale = false;
+		m_updates.Check(m_installed);
+	};
+
+	std::vector<std::string> PluginsPanel::ProjectExtensions(const Callbacks& callbacks) const
+	{
+		const std::filesystem::path project_file = callbacks.projectFile();
+
+		if (project_file.empty())
+			return { };
+
+		return Plugins::ProjectExtensions(ReadText(project_file), project_file.parent_path());
 	};
 
 	void PluginsPanel::Fail(const std::string& message)
@@ -613,6 +621,8 @@ namespace Loom
 
 	void PluginsPanel::ApplyQueued(const Callbacks& callbacks)
 	{
+		m_updates.Collect();
+
 		if (m_running && m_finished)
 			Finish(callbacks);
 

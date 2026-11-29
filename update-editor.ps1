@@ -17,7 +17,8 @@
     newer than it. Demos and hidden runs are left alone.
 
     An extension links against the editor's exports, so one installed with a
-    manifest naming this copy is rebuilt once the editor is newer than it, by
+    manifest naming this copy is rebuilt once the editor, or a commit of its
+    source folder's git repository (when it is one), is newer than it, by
     the update-extension.ps1 in its source folder, before any editor restarts
     onto the new build. A manifest may carry Library, the file that script
     builds, which is then judged instead of <name>.dll in the extensions folder.
@@ -116,6 +117,18 @@ function Update-EditorBuild
 
 #region Extensions
 
+# When the source folder's repository last committed; the oldest date when it is not one.
+function Get-SourceCommitTime([string] $Source)
+{
+    $oldest = [DateTime]::MinValue
+    if (-not $Source -or -not (Test-Path -LiteralPath $Source)) { return $oldest }
+
+    $seconds = & git -C $Source log -1 --format=%ct 2>$null | Select-Object -First 1
+    if ($LASTEXITCODE -ne 0 -or $seconds -notmatch '^\d+$') { return $oldest }
+
+    return [DateTimeOffset]::FromUnixTimeSeconds([long]$seconds).UtcDateTime
+}
+
 function Update-Extensions
 {
     $built = (Get-Item $Editor).LastWriteTimeUtc
@@ -128,7 +141,7 @@ function Update-Extensions
         $name = $manifest.Name.Substring(0, $manifest.Name.Length - $ManifestExtension.Length)
         $libraryPath = if ($extension.Library) { $extension.Library } else { Join-Path $Extensions "$name.dll" }
         $library = Get-Item -LiteralPath $libraryPath -ErrorAction SilentlyContinue
-        if ($library -and $library.LastWriteTimeUtc -ge $built) { continue }
+        if ($library -and $library.LastWriteTimeUtc -ge $built -and $library.LastWriteTimeUtc -ge (Get-SourceCommitTime $extension.Source)) { continue }
 
         Write-Output "Rebuilding the extension $name"
         & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $extension.Source 'update-extension.ps1') -LoomRoot $PSScriptRoot

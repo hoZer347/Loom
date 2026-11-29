@@ -1,6 +1,8 @@
 #pragma once
 
+#include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,7 +25,8 @@ namespace Loom
 			// The DLL that loads.
 			std::filesystem::path library;
 
-			// The manifest's Source, empty if none.
+			// The manifest's Source, else the nearest folder above the library holding
+			// update-extension.ps1, empty if none.
 			std::filesystem::path source;
 
 			// The .extension.json, empty if none.
@@ -41,6 +44,22 @@ namespace Loom
 			std::string name;
 			std::string description;
 			std::string repository;
+		};
+
+		// What decides whether a plugin is out of date.
+		struct Freshness
+		{
+			// When the library was written; none when it is missing.
+			std::optional<std::chrono::sys_seconds> library;
+
+			// When the running editor's executable was written.
+			std::chrono::sys_seconds editor{ };
+
+			// The source repository's last commit; none when it is not a git repository.
+			std::optional<std::chrono::sys_seconds> commit;
+
+			// Commits its upstream has that it lacks.
+			int behind = 0;
 		};
 
 		static constexpr const char* manifest_extension = ".extension.json";
@@ -84,6 +103,24 @@ namespace Loom
 		// Command lines for HiddenProcess. Empty where the platform cannot run them (non-Windows: Build/Install).
 		static std::string DownloadCommand(const std::string& repository, const std::filesystem::path& destination);
 		static std::string BuildCommand(const std::filesystem::path& source, const std::string& engine_root);
+
+		// Git command lines for HiddenProcess, run on source. Empty where the platform cannot run them.
+		// Fetch never prompts for credentials. LastCommit prints the unix seconds of HEAD's committer
+		// date, Behind the count of commits HEAD..@{upstream}, Pull fast-forwards to @{upstream}.
+		static std::string FetchCommand(const std::filesystem::path& source);
+		static std::string LastCommitCommand(const std::filesystem::path& source);
+		static std::string BehindCommand(const std::filesystem::path& source);
+		static std::string PullCommand(const std::filesystem::path& source);
+
+		// Why the plugin needs an update, empty when it has none. The first that applies:
+		// not built, behind its remote, source committed since it was built, built before this editor.
+		static std::string UpdateReason(const Freshness& freshness);
+
+		// The file's write time, none when it is missing.
+		static std::optional<std::chrono::sys_seconds> WriteTime(const std::filesystem::path& file);
+
+		// The nearest folder holding update-extension.ps1, from the library's own folder upwards; empty when none.
+		static std::filesystem::path SourceOf(const std::filesystem::path& library);
 
 		// Runs source\install.ps1 -Project <folder> [-Uninstall] when it has a Project parameter,
 		// and exits 0 without doing anything when there is no install.ps1 or it has none.

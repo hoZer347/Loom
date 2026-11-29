@@ -444,3 +444,13 @@
     </ClInclude>
   </ItemGroup>
 </Project>
+
+    <ClCompile Include="PluginsPanelUpdates.cpp">
+      <Filter>Scripts</Filter>
+    </ClCompile>
+    <ClCompile Include="PluginUpdates.cpp">
+      <Filter>Scripts</Filter>
+    </ClCompile>
+    <ClInclude Include="PluginUpdates.h">
+      <Filter>Scripts</Filter>
+    </ClInclude>
