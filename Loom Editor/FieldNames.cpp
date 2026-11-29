@@ -114,11 +114,69 @@ namespace Loom
 			return text;
 		};
 
+		// Clang's symbols name a type's S_UDT typedef and its forward references as well as the
+		// type itself, so of every match this takes the one with members.
+		bool TypeFromName(DWORD64 base, const std::wstring& name, ULONG& type)
+		{
+			struct Search final
+			{
+				const std::wstring& name;
+				std::vector<ULONG> matches;
+			};
+
+			Search search{ name, { } };
+
+			// The name is a mask to DbgHelp, so a pointer in a template argument matches more than it.
+			const auto collect = [](PSYMBOL_INFOW symbol, ULONG, PVOID context) -> BOOL
+			{
+				Search& found = *(Search*)context;
+
+				if (found.name == symbol->Name)
+					found.matches.push_back(symbol->TypeIndex);
+
+				return TRUE;
+			};
+
+			if (!SymEnumTypesByNameW(Session(), base, name.c_str(), collect, &search) || search.matches.empty())
+				return false;
+
+			type = search.matches.front();
+
+			for (ULONG match : search.matches)
+			{
+				DWORD tag = 0;
+				DWORD count = 0;
+
+				if (TypeInfo(base, match, TI_GET_SYMTAG, tag)
+					&& tag == SymTagTypedef
+					&& !TypeInfo(base, match, TI_GET_TYPEID, match))
+					continue;
+
+				if (TypeInfo(base, match, TI_GET_CHILDRENCOUNT, count)
+					&& count > 0)
+				{
+					type = match;
+					break;
+				};
+			};
+
+			return true;
+		};
+
 		std::vector<ULONG> Children(DWORD64 base, ULONG type)
 		{
 			DWORD count = 0;
+			DWORD tag = 0;
 
-			if (!TypeInfo(base, type, TI_GET_CHILDRENCOUNT, count) || count == 0)
+			// lld points a member or base at a forward reference, which has no children of its own.
+			if (TypeInfo(base, type, TI_GET_CHILDRENCOUNT, count)
+				&& count == 0
+				&& TypeInfo(base, type, TI_GET_SYMTAG, tag)
+				&& (tag == SymTagUDT || tag == SymTagEnum)
+				&& TypeFromName(base, SymbolName(base, type), type))
+				TypeInfo(base, type, TI_GET_CHILDRENCOUNT, count);
+
+			if (count == 0)
 				return { };
 
 			std::vector<BYTE> buffer(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
@@ -132,23 +190,55 @@ namespace Loom
 			return std::vector<ULONG>(children.ChildId, children.ChildId + count);
 		};
 
-		// An enumerator's value comes as the smallest integer type that fits.
-		bool Integer(const VARIANT& variant, long long& value)
+		// cvconst.h's BasicType values for signed integers, which dbghelp.h leaves out.
+		constexpr DWORD bt_int = 6;
+		constexpr DWORD bt_long = 13;
+
+		constexpr int bits_per_byte = 8;
+
+		// How far to shift an enumerator's value up and back to sign-extend it from the enum's
+		// underlying type, or zero when that type is unsigned or as wide as long long.
+		int SignShift(DWORD64 base, ULONG enumeration)
+		{
+			DWORD basic = 0;
+			ULONG64 length = 0;
+
+			if (!TypeInfo(base, enumeration, TI_GET_BASETYPE, basic)
+				|| (basic != bt_int && basic != bt_long)
+				|| !TypeInfo(base, enumeration, TI_GET_LENGTH, length)
+				|| length == 0
+				|| length >= sizeof(long long))
+				return 0;
+
+			return (int)((sizeof(long long) - length) * bits_per_byte);
+		};
+
+		// An enumerator's value comes as the smallest integer type that fits, which clang's symbols
+		// leave unsigned whatever the enum's sign.
+		bool Integer(
+			const VARIANT& variant,
+			long long& value,
+			const int sign_shift)
 		{
 			switch (variant.vt)
 			{
-			case VT_I1:		value = variant.cVal;		return true;
-			case VT_I2:		value = variant.iVal;		return true;
-			case VT_I4:		value = variant.lVal;		return true;
-			case VT_I8:		value = variant.llVal;		return true;
-			case VT_INT:	value = variant.intVal;		return true;
-			case VT_UI1:	value = variant.bVal;		return true;
-			case VT_UI2:	value = variant.uiVal;		return true;
-			case VT_UI4:	value = variant.ulVal;		return true;
-			case VT_UI8:	value = variant.ullVal;		return true;
-			case VT_UINT:	value = variant.uintVal;	return true;
+			case VT_I1:		value = variant.cVal;		break;
+			case VT_I2:		value = variant.iVal;		break;
+			case VT_I4:		value = variant.lVal;		break;
+			case VT_I8:		value = variant.llVal;		break;
+			case VT_INT:	value = variant.intVal;		break;
+			case VT_UI1:	value = variant.bVal;		break;
+			case VT_UI2:	value = variant.uiVal;		break;
+			case VT_UI4:	value = variant.ulVal;		break;
+			case VT_UI8:	value = variant.ullVal;		break;
+			case VT_UINT:	value = variant.uintVal;	break;
 			default:		return false;
 			};
+
+			if (sign_shift > 0)
+				value = (long long)((unsigned long long)value << sign_shift) >> sign_shift;
+
+			return true;
 		};
 
 		#pragma endregion
@@ -178,12 +268,14 @@ namespace Loom
 					value_tag != SymTagEnum)
 					continue;
 
+				const int sign_shift = SignShift(base, value_type);
+
 				for (const ULONG enumerator : Children(base, value_type))
 				{
 					VARIANT variant{ };
 					long long value = 0;
 
-					if (TypeInfo(base, enumerator, TI_GET_VALUE, variant) && Integer(variant, value))
+					if (TypeInfo(base, enumerator, TI_GET_VALUE, variant) && Integer(variant, value, sign_shift))
 						enumerators.push_back({ NameFromIdentifier(Narrow(SymbolName(base, enumerator)).c_str()), value });
 				};
 			};
@@ -241,14 +333,17 @@ namespace Loom
 		#pragma region Lookup
 
 		// typeid writes "struct Game::Name<class Game::Other>"; the symbols drop the keywords.
-		std::string SymbolTypeName(std::string name)
+		// MSVC's symbols also hyphenate the anonymous namespace, which clang's leave be.
+		std::string SymbolTypeName(
+			std::string name,
+			const bool msvc)
 		{
 			const std::pair<std::string_view, std::string_view> spellings[] =
 			{
 				{ "struct ", "" },
 				{ "class ", "" },
 				{ "enum ", "" },
-				{ "`anonymous namespace'", "`anonymous-namespace'" },
+				{ "`anonymous namespace'", msvc ? "`anonymous-namespace'" : "`anonymous namespace'" },
 			};
 
 			for (const auto& [from, to] : spellings)
@@ -288,20 +383,20 @@ namespace Loom
 			if (base == 0)
 				return { };
 
-			const std::string name = SymbolTypeName(type.name());
-
-			std::vector<BYTE> buffer(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(WCHAR));
-			SYMBOL_INFOW& symbol = *(SYMBOL_INFOW*)buffer.data();
-
-			symbol.SizeOfStruct = sizeof(SYMBOL_INFOW);
-			symbol.MaxNameLen = MAX_SYM_NAME;
-
-			const std::wstring wide(name.begin(), name.end());
-
 			Members members;
 
-			if (SymGetTypeFromNameW(Session(), base, wide.c_str(), &symbol))
-				Collect(base, symbol.TypeIndex, 0, members);
+			for (const bool msvc : { false, true })
+			{
+				const std::string name = SymbolTypeName(type.name(), msvc);
+				const std::wstring wide(name.begin(), name.end());
+				ULONG index = 0;
+
+				if (TypeFromName(base, wide, index))
+				{
+					Collect(base, index, 0, members);
+					break;
+				};
+			};
 
 			// DbgHelp holds a script library's .pdb open, and every build rewrites it.
 			if (module != GetModuleHandleW(nullptr))
