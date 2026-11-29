@@ -18,7 +18,10 @@
     Removing a plugin in the project must run its install.ps1 -Uninstall and
     take its extension= line out. The download's install.ps1 writes a script
     component, which the editor must compile in, and compile out once it is
-    taken out of the project.
+    taken out of the project. A download committed to after it was built,
+    or behind its remote, must offer Update; Update and Update All must run its
+    update-extension.ps1, fast-forward it and leave no Update behind, and a
+    failing build must be reported.
     Throws naming what failed.
     A slot only: the user's Loom refuses, since its settings hold what they
     left open.
@@ -72,6 +75,9 @@ $ProjectPanel = 'F Project Fixture###Project Fixture'
 $ProjectBox = '##project'
 $CatalogueRow = 2
 $MenuClicks = 2
+$CommitGapSeconds = 2
+$Committer = @('-c', 'user.name=Loom Tests', '-c', 'user.email=tests@loom.invalid')
+$DownloadDll = Join-Path $Sources "Build\$RepositoryName.dll"
 $CpuShare = 0.8
 $BuildJobs = [Math]::Max(1, [Math]::Floor([Environment]::ProcessorCount * $CpuShare))
 
@@ -209,10 +215,19 @@ function Open-Plugins
     if (-not (Test-PluginsInFront)) { throw 'The Window menu did not bring the Plugins panel to the front.' }
 }
 
+# Hides the panel for a frame and shows it again, so it scans and checks for updates.
+function Reopen-Plugins
+{
+    if (Test-PluginsInFront) { Invoke-Ui "$OpenWindowMenu`nclick `"$MenuWindow`" `"$PluginsPanel`"" }
+    Open-Plugins
+}
+
+function Get-DownloadWritten { (Get-Item -LiteralPath $DownloadDll).LastWriteTimeUtc }
+
 # The panel's items with this label, top to bottom: one a row for a row's checkbox or button.
 function Get-Rows([string] $Label)
 {
-    @(Get-Items | Where-Object { $_[0] -like "*$PluginsId*" -and $_[1] -eq $Label } | Sort-Object { [double] $_[3] })
+    ,@(Get-Items | Where-Object { $_[0] -like "*$PluginsId*" -and $_[1] -eq $Label } | Sort-Object { [double] $_[3] })
 }
 
 function Click-Row([string] $Label, [int] $Row)
@@ -265,6 +280,7 @@ function New-Fixtures
         "`$library = Join-Path `$PSScriptRoot 'Build\$RepositoryName.dll'",
         'New-Item -ItemType Directory -Force (Split-Path $library) | Out-Null',
         "Copy-Item -LiteralPath '$global' -Destination `$library -Force",
+        '(Get-Item -LiteralPath $library).LastWriteTimeUtc = [DateTime]::UtcNow',
         "@{ Source = `$PSScriptRoot; LoomRoot = `$LoomRoot; Library = `$library } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path `$extensions '$RepositoryName.extension.json') -Encoding ascii")
 
     Set-Content -LiteralPath (Join-Path $Repository 'install.ps1') -Encoding ascii -Value @(
@@ -357,6 +373,43 @@ try
     Wait-For { (Get-ComponentCount) -eq $components + 1 } 'compile of the script put back' $CompileSeconds
     Assert-That ((Get-ProjectText) -match 'extension=') 'Downloading again did not put the plugin in the project.'
 
+    Reopen-Plugins
+    Invoke-Ui "click `"$PluginsId`" `"Installed`""
+    Wait-For { (Get-Rows 'Remove').Count -eq 2 } 'row for the download'
+    Assert-That ((Get-Rows 'Update').Count -eq 0) 'A plugin built after its last commit offered an update.'
+
+    Start-Sleep -Seconds $CommitGapSeconds
+    Invoke-Git (@('-C', $Repository) + $Committer + @('commit', '--allow-empty', '--quiet', '-m', 'Pulled change'))
+    Invoke-Git @('-C', $Sources, 'pull', '--ff-only', '--quiet')
+    Reopen-Plugins
+    Wait-For { (Get-Rows 'Update').Count -eq 1 } 'Update offered for a source committed after its library was built'
+    $written = Get-DownloadWritten
+    Click-Row 'Update' 0
+    Wait-For { (Get-DownloadWritten) -gt $written } 'update-extension.ps1 run by the row''s Update'
+    Wait-For { (Get-Rows 'Update').Count -eq 0 } 'Update gone once the plugin rebuilt'
+    Wait-For { Test-Listed $GlobalPanel } 'updated plugin loaded'
+
+    Invoke-Git (@('-C', $Repository) + $Committer + @('commit', '--allow-empty', '--quiet', '-m', 'Upstream change'))
+    Reopen-Plugins
+    Wait-For { (Get-Rows 'Update').Count -eq 1 } 'Update offered for a download behind its remote'
+    $written = Get-DownloadWritten
+    Invoke-Ui "click `"$PluginsId`" `"Update All`""
+    Wait-For { (Get-DownloadWritten) -gt $written } 'update-extension.ps1 run by Update All'
+    Wait-For { (& git -C $Sources rev-parse HEAD) -eq (& git -C $Repository rev-parse HEAD) } 'download fast-forwarded to its remote'
+    Wait-For { (Get-Rows 'Update').Count -eq 0 } 'Update gone once the download caught up'
+    Assert-That ((Get-ConsoleText) -notmatch 'Plugins: ') 'An update that worked reported a failure.'
+
+    Set-Content -LiteralPath (Join-Path $Repository 'update-extension.ps1') -Encoding ascii -Value @(
+        'param([Parameter(Mandatory)] [string] $LoomRoot, [string] $Extensions)',
+        'throw "broken fixture build"')
+    Invoke-Git @('-C', $Repository, 'add', '.')
+    Invoke-Git (@('-C', $Repository) + $Committer + @('commit', '--quiet', '-m', 'Broken build'))
+    Reopen-Plugins
+    Wait-For { (Get-Rows 'Update').Count -eq 1 } 'Update offered for the broken upstream'
+    Click-Row 'Update' 0
+    Wait-For { (Get-ConsoleText) -match "Plugins: Updating $RepositoryName failed" } 'failed update reported'
+    Assert-That (Test-Listed $GlobalPanel) 'A failed update unloaded the plugin.'
+
     Open-Plugins
     Invoke-Ui "click `"$PluginsId`" `"Installed`""
     Wait-For { (Get-Rows 'Remove').Count -eq 2 } 'row for the download'
@@ -387,7 +440,7 @@ try
     Assert-That ((Get-ProjectText) -notmatch 'extension=') 'Removing a project plugin left its extension= line.'
     Assert-That (-not (Test-Path -LiteralPath $InstallMarker)) 'Removing a project plugin did not run its install.ps1 -Uninstall.'
 
-    Assert-That ((Get-ConsoleText) -notmatch 'Plugins: ') 'The panel reported a failure.'
+    Assert-That ((Get-ConsoleText) -notmatch "Plugins: (?!Updating $RepositoryName failed)") 'The panel reported a failure.'
 
     Write-Output 'plugins-panel passed.'
 }

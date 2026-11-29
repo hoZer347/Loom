@@ -37,7 +37,7 @@ namespace Loom
 		constexpr size_t failure_lines = 20;
 		constexpr size_t kept_lines = 200;
 
-		constexpr int installed_columns = 3;
+		constexpr int installed_columns = 4;
 		constexpr int browse_columns = 2;
 
 		bool SameName(const std::string& a, const std::string& b)
@@ -88,6 +88,8 @@ namespace Loom
 
 	PluginsPanel::~PluginsPanel()
 	{
+		m_abort = true;
+
 		if (m_thread.joinable())
 			m_thread.join();
 	};
@@ -139,14 +141,7 @@ namespace Loom
 	{
 		if (m_running)
 		{
-			std::string last;
-
-			{
-				const std::lock_guard<std::mutex> lock(m_mutex);
-
-				if (!m_lines.empty())
-					last = m_lines.back();
-			};
+			const std::string last = LastLine();
 
 			ImGui::TextUnformatted(m_running->title.c_str());
 
@@ -173,6 +168,13 @@ namespace Loom
 			ImGui::OpenPopup(add_popup);
 
 		ImGui::EndDisabled();
+		ImGui::SameLine();
+		ImGui::BeginDisabled(!AnyUpdate());
+
+		if (ImGui::Button("Update All"))
+			UpdateAll(callbacks);
+
+		ImGui::EndDisabled();
 
 		if (ImGui::BeginPopup(add_popup))
 		{
@@ -190,6 +192,7 @@ namespace Loom
 
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Plugin", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Update###update_column", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableSetupColumn("Project", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableHeadersRow();
@@ -204,6 +207,8 @@ namespace Loom
 			ImGui::TableNextColumn();
 			ImGui::TextUnformatted(plugin.name.c_str());
 			ImGui::SetItemTooltip("%s", plugin.library.string().c_str());
+			ImGui::TableNextColumn();
+			DrawUpdate(plugin, callbacks);
 			ImGui::TableNextColumn();
 
 			const bool everywhere = plugin.user && plugin.source.empty();
@@ -343,15 +348,20 @@ namespace Loom
 
 	void PluginsPanel::Rescan(const Callbacks& callbacks)
 	{
-		const std::filesystem::path project_file = callbacks.projectFile();
-		std::vector<std::string> project_extensions;
-
-		if (!project_file.empty())
-			project_extensions = Plugins::ProjectExtensions(ReadText(project_file), project_file.parent_path());
-
-		m_installed = Plugins::Installed(callbacks.userFolder(), project_extensions);
+		m_installed = Plugins::Installed(callbacks.userFolder(), ProjectExtensions(callbacks));
 		m_catalogue = Plugins::Catalogue(Plugins::CatalogueFile(callbacks.engineRoot()));
 		m_stale = false;
+		m_updates.Check(m_installed);
+	};
+
+	std::vector<std::string> PluginsPanel::ProjectExtensions(const Callbacks& callbacks) const
+	{
+		const std::filesystem::path project_file = callbacks.projectFile();
+
+		if (project_file.empty())
+			return { };
+
+		return Plugins::ProjectExtensions(ReadText(project_file), project_file.parent_path());
 	};
 
 	void PluginsPanel::Fail(const std::string& message)
@@ -406,7 +416,7 @@ namespace Loom
 
 		Enqueue({
 			"Building " + source.filename().string(),
-			[command](const Report& report) { return HiddenProcess::Run(command, report); },
+			[command](const Report& report, const std::atomic<bool>& abort) { return HiddenProcess::Run(command, report, &abort); },
 			[this, source](bool succeeded, const Callbacks& finished)
 			{
 				if (succeeded)
@@ -443,11 +453,11 @@ namespace Loom
 
 		Enqueue({
 			"Downloading " + name,
-			[destination, download, build, install](const Report& report)
+			[destination, download, build, install](const Report& report, const std::atomic<bool>& abort)
 			{
 				std::error_code code;
 
-				if (!std::filesystem::exists(destination, code) && !HiddenProcess::Run(download, report))
+				if (!std::filesystem::exists(destination, code) && !HiddenProcess::Run(download, report, &abort))
 					return false;
 
 				if (build.empty())
@@ -456,10 +466,10 @@ namespace Loom
 					return false;
 				};
 
-				if (!HiddenProcess::Run(build, report))
+				if (!HiddenProcess::Run(build, report, &abort))
 					return false;
 
-				return install.empty() || HiddenProcess::Run(install, report);
+				return install.empty() || HiddenProcess::Run(install, report, &abort);
 			},
 			[this, destination, install](bool succeeded, const Callbacks& finished)
 			{
@@ -491,7 +501,7 @@ namespace Loom
 
 		Enqueue({
 			"Removing " + plugin.name,
-			[uninstall](const Report& report) { return uninstall.empty() || HiddenProcess::Run(uninstall, report); },
+			[uninstall](const Report& report, const std::atomic<bool>& abort) { return uninstall.empty() || HiddenProcess::Run(uninstall, report, &abort); },
 			[this, plugin, user_folder, uninstall](bool succeeded, const Callbacks& finished)
 			{
 				if (!succeeded)
@@ -508,7 +518,7 @@ namespace Loom
 
 				Enqueue({
 					"Deleting " + plugin.name,
-					[plugin, user_folder](const Report& report)
+					[plugin, user_folder](const Report& report, const std::atomic<bool>&)
 					{
 						std::string error;
 
@@ -530,7 +540,7 @@ namespace Loom
 
 		Enqueue({
 			"Project: " + plugin.name,
-			[install](const Report& report) { return install.empty() || HiddenProcess::Run(install, report); },
+			[install](const Report& report, const std::atomic<bool>& abort) { return install.empty() || HiddenProcess::Run(install, report, &abort); },
 			[this, plugin, enable, install](bool succeeded, const Callbacks& finished)
 			{
 				if (succeeded)
@@ -615,7 +625,7 @@ namespace Loom
 
 			try
 			{
-				m_succeeded = work(report);
+				m_succeeded = work(report, m_abort);
 			}
 			catch (const std::exception& error)
 			{
@@ -658,6 +668,8 @@ namespace Loom
 
 	void PluginsPanel::ApplyQueued(const Callbacks& callbacks)
 	{
+		m_updates.Collect();
+
 		if (m_running && m_finished)
 			Finish(callbacks);
 

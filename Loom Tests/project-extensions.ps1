@@ -12,7 +12,8 @@
     say so on the console. A panel left open must come back open when the editor
     is opened on the project again, a project without the line must have none of
     the project extension's panels or menu items, and the extension in the
-    extensions folder must stay through each switch.
+    extensions folder must stay through each switch. Started on a project, the
+    editor must not first open the one its settings remember.
     Throws naming what failed.
     A slot only: the user's Loom refuses, since its settings hold what they
     left open.
@@ -325,7 +326,7 @@ try
     $absoluteDll = Join-Path $Elsewhere $ProjectDll
     Copy-Item -LiteralPath $projectBuild -Destination $absoluteDll
     New-Project 'Absolute' @("extension=$absoluteDll") | Out-Null
-    New-Project 'Plain' @() | Out-Null
+    $plain = New-Project 'Plain' @()
 
     $env:LOCALAPPDATA = $AppData
     $env:TEMP = $TempFolder
@@ -369,6 +370,12 @@ try
     Switch-Project 'Relative'
     Assert-Loaded 'Relative project again' $true
     Assert-That (Test-PanelOpen $ProjectPanel) 'A panel unloaded across a restart lost the state the layout held.'
+
+    Stop-Started
+    $named = Start-Editor $plain
+    Wait-Editor { param($id) $id -eq $named } 'editor answering on the plain project' | Out-Null
+    Wait-Project 'Plain'
+    Assert-That ((Get-ConsoleText) -notmatch $NotFound) 'Started on a project, the editor first opened the one its settings remember.'
 
     Write-Output 'project-extensions passed.'
 }

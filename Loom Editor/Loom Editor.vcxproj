@@ -96,7 +96,7 @@
       <SubSystem>Windows</SubSystem>
       <EntryPointSymbol>mainCRTStartup</EntryPointSymbol>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/WHOLEARCHIVE:"Loom WASM.lib" %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/WHOLEARCHIVE:"Loom WASM.lib" /WHOLEARCHIVE:"Loom UI.lib" %(AdditionalOptions)</AdditionalOptions>
       <IgnoreSpecificDefaultLibraries>msvcrt.lib;%(IgnoreSpecificDefaultLibraries)</IgnoreSpecificDefaultLibraries>
     </Link>
   </ItemDefinitionGroup>
@@ -119,7 +119,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/WHOLEARCHIVE:"Loom WASM.lib" %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/WHOLEARCHIVE:"Loom WASM.lib" /WHOLEARCHIVE:"Loom UI.lib" %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Final|x64'">
@@ -139,7 +139,7 @@
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalOptions>/WHOLEARCHIVE:"Loom WASM.lib" %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/WHOLEARCHIVE:"Loom WASM.lib" /WHOLEARCHIVE:"Loom UI.lib" %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -153,6 +153,8 @@
     <ClCompile Include="ExtensionLibrary.cpp" />
     <ClCompile Include="Plugins.cpp" />
     <ClCompile Include="PluginsPanel.cpp" />
+    <ClCompile Include="PluginsPanelUpdates.cpp" />
+    <ClCompile Include="PluginUpdates.cpp" />
     <ClCompile Include="VirtualFolders.cpp" />
     <ClCompile Include="FolderTree.cpp" />
     <ClCompile Include="SearchBar.cpp" />
@@ -224,6 +226,7 @@
     <ClInclude Include="ExtensionLibrary.h" />
     <ClInclude Include="Plugins.h" />
     <ClInclude Include="PluginsPanel.h" />
+    <ClInclude Include="PluginUpdates.h" />
     <ClInclude Include="..\Loom UI\ExtensionRegistry.h" />
     <ClInclude Include="ScriptFolders.h" />
     <ClInclude Include="FileTab.h" />

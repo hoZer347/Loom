@@ -34,6 +34,13 @@ namespace Loom
 		constexpr const char* install_script = "install.ps1";
 		constexpr const char* editor_folder = "Loom Editor";
 		constexpr const char* powershell = "powershell -NoProfile -ExecutionPolicy Bypass ";
+		constexpr const char* git_quiet_prompts = "git -c credential.helper= -c credential.interactive=never ";
+		constexpr const char* git_in = "git -C ";
+		constexpr const char* git_upstream = "@{upstream}";
+		constexpr const char* reason_not_built = "Not built";
+		constexpr const char* reason_behind = " behind its remote";
+		constexpr const char* reason_source_changed = "Source changed since it was built";
+		constexpr const char* reason_editor_newer = "Built before this editor";
 		constexpr char line_end = '\n';
 		constexpr char carriage_return = '\r';
 
@@ -256,6 +263,10 @@ namespace Loom
 			plugins.push_back({ library.stem().string(), library, { }, { }, false, true });
 		};
 
+		for (Plugin& plugin : plugins)
+			if (plugin.source.empty())
+				plugin.source = SourceOf(plugin.library);
+
 		std::stable_sort(plugins.begin(), plugins.end(), [](const Plugin& a, const Plugin& b) { return Lower(a.name) < Lower(b.name); });
 
 		return plugins;
@@ -404,6 +415,42 @@ namespace Loom
 #endif
 	};
 
+	std::string Plugins::FetchCommand(const std::filesystem::path& source)
+	{
+#ifdef _WIN32
+		return std::string(git_quiet_prompts) + "-C " + Quoted(source) + " fetch --quiet";
+#else
+		return "";
+#endif
+	};
+
+	std::string Plugins::LastCommitCommand(const std::filesystem::path& source)
+	{
+#ifdef _WIN32
+		return std::string(git_in) + Quoted(source) + " log -1 --format=%ct";
+#else
+		return "";
+#endif
+	};
+
+	std::string Plugins::BehindCommand(const std::filesystem::path& source)
+	{
+#ifdef _WIN32
+		return std::string(git_in) + Quoted(source) + " rev-list --count HEAD.." + git_upstream;
+#else
+		return "";
+#endif
+	};
+
+	std::string Plugins::PullCommand(const std::filesystem::path& source)
+	{
+#ifdef _WIN32
+		return std::string(git_in) + Quoted(source) + " merge --ff-only " + git_upstream;
+#else
+		return "";
+#endif
+	};
+
 	std::string Plugins::InstallCommand(const std::filesystem::path& source, const std::filesystem::path& project_folder, bool uninstall)
 	{
 #ifdef _WIN32
@@ -419,6 +466,62 @@ namespace Loom
 #else
 		return "";
 #endif
+	};
+
+	#pragma endregion
+
+	#pragma region Freshness
+
+	std::string Plugins::UpdateReason(const Freshness& freshness)
+	{
+		if (!freshness.library)
+			return reason_not_built;
+
+		if (freshness.behind > 0)
+			return std::to_string(freshness.behind) + (freshness.behind == 1 ? " commit" : " commits") + reason_behind;
+
+		if (freshness.commit && *freshness.commit > *freshness.library)
+			return reason_source_changed;
+
+		if (freshness.editor > *freshness.library)
+			return reason_editor_newer;
+
+		return "";
+	};
+
+	std::optional<std::chrono::sys_seconds> Plugins::WriteTime(const std::filesystem::path& file)
+	{
+		std::error_code code;
+		const std::filesystem::file_time_type written = std::filesystem::last_write_time(file, code);
+
+		if (code)
+			return std::nullopt;
+
+#if defined(__cpp_lib_chrono) && __cpp_lib_chrono >= 201907L
+		const std::chrono::system_clock::time_point system_time = std::chrono::clock_cast<std::chrono::system_clock>(written);
+#else
+		// libc++ has no clock_cast; the two clocks' offset now stands in for it.
+		const std::chrono::system_clock::time_point system_time = std::chrono::system_clock::now()
+			+ std::chrono::duration_cast<std::chrono::system_clock::duration>(written - std::filesystem::file_time_type::clock::now());
+#endif
+
+		return std::chrono::floor<std::chrono::seconds>(system_time);
+	};
+
+	std::filesystem::path Plugins::SourceOf(const std::filesystem::path& library)
+	{
+		std::error_code code;
+
+		for (std::filesystem::path folder = library.parent_path(); !folder.empty(); folder = folder.parent_path())
+		{
+			if (std::filesystem::exists(folder / build_script, code))
+				return folder;
+
+			if (folder == folder.parent_path())
+				break;
+		};
+
+		return { };
 	};
 
 	#pragma endregion

@@ -1,11 +1,13 @@
 #pragma once
 
+#include "PluginUpdates.h"
 #include "Plugins.h"
 
 #include <atomic>
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -25,7 +27,9 @@ namespace Loom
 	* Loom::PluginsPanel
 	* - The Plugins panel: the extensions installed, with a Project checkbox
 	*   for each, and the catalogue of ones to download
-	* - Downloads, builds, installs and removals run one at a time on a worker
+	* - The Update column says which plugins are out of date and why, and
+	*   updates them: pull when behind, rebuild, reload
+	* - Downloads, builds, installs, updates and removals run one at a time on a worker
 	*   thread. ApplyQueued takes the result of one that finished and loads or
 	*   frees libraries, between frames, never inside ImGui's frame
 	*/
@@ -75,15 +79,19 @@ namespace Loom
 			std::string title;
 
 			// On the worker thread; true when it succeeded.
-			std::function<bool(const Report& report)> work;
+			std::function<bool(const Report& report, const std::atomic<bool>& abort)> work;
 
 			// On the main thread, between frames, once work has ended.
 			std::function<void(bool succeeded, const Callbacks& callbacks)> done;
+
+			// The plugin an update job is for, by PluginUpdates::KeyOf; empty for any other job.
+			std::string target;
 		};
 
 		#pragma region Drawing
 
 		void DrawStatus();
+		void DrawUpdate(const Plugins::Plugin& plugin, const Callbacks& callbacks);
 		void DrawInstalled(const Callbacks& callbacks);
 		void DrawBrowse(const Callbacks& callbacks);
 		void DrawDialogs(const Callbacks& callbacks);
@@ -102,6 +110,20 @@ namespace Loom
 		void SetInProject(const Plugins::Plugin& plugin, bool enable, const Callbacks& callbacks);
 		void EditProject(const Plugins::Plugin& plugin, bool enable, const Callbacks& callbacks);
 		void Reload(const std::filesystem::path& source, const Callbacks& callbacks);
+		std::vector<std::string> ProjectExtensions(const Callbacks& callbacks) const;
+
+		#pragma endregion
+
+		#pragma region Updates
+
+		bool HasUpdate(const Plugins::Plugin& plugin) const;
+		bool IsUpdating(const std::string& key) const;
+		bool AnyUpdate() const;
+		void Update(const Plugins::Plugin& plugin, const Callbacks& callbacks);
+		void UpdateAll(const Callbacks& callbacks);
+		void ReloadPlugin(const Plugins::Plugin& plugin, const Callbacks& callbacks);
+		std::string LastLine() const;
+		std::string FailureLines() const;
 
 		#pragma endregion
 
@@ -130,12 +152,20 @@ namespace Loom
 		bool m_askRemove = false;
 		std::string m_failure;
 
+		PluginUpdates m_updates;
+
+		// An update's last output lines by plugin key, kept until that plugin updates again.
+		std::map<std::string, std::string> m_updateFailures{ };
+
 		std::deque<Job> m_jobs{ };
 		std::optional<Job> m_running{ };
 		std::vector<Operation> m_queued{ };
 
 		std::thread m_thread;
 		std::atomic<bool> m_finished{ false };
+
+		// Set on destruction, so a job's commands end instead of being waited for.
+		std::atomic<bool> m_abort{ false };
 		bool m_succeeded = false;
 
 		mutable std::mutex m_mutex;

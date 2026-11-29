@@ -1010,9 +1010,17 @@ namespace Loom
 			m_settings.Read(line);
 		};
 
+		m_lastProject = project;
+	};
+
+	void Editor::OpenLastProject()
+	{
+		const std::string project = std::exchange(m_lastProject, std::string{ });
 		std::error_code code;
 
-		if (!project.empty() && std::filesystem::is_directory(project, code))
+		if (!project.empty() &&
+			m_projectPath.empty() &&
+			std::filesystem::is_directory(project, code))
 			OpenProject(project);
 	};
 

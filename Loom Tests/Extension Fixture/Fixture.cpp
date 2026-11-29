@@ -24,6 +24,8 @@
 	};
 #else
 	#include "ExtensionRegistry.h"
+	#include "ImGui/imgui_stdlib.h"
+	#include "TabWindows.h"
 #endif
 
 
@@ -52,6 +54,11 @@ namespace
 	constexpr const char* late_panel_name = LOOM_FIXTURE_PREFIX " Late Panel";
 	constexpr const char* editor_menus[] = { "Edit", "GameObject", "Window" };
 	constexpr const char* editor_menu_item = LOOM_FIXTURE_PREFIX " Editor Menu Item";
+	constexpr const char* filter_label = "##" LOOM_FIXTURE_PREFIX "Filter";
+	constexpr const char* filter_hint = LOOM_FIXTURE_PREFIX " Filter";
+	constexpr const char* raise_label = LOOM_FIXTURE_PREFIX " Raise##Fixture";
+
+	std::string filter;
 
 	bool clicked = false;
 	bool file_used = false;
@@ -89,6 +96,13 @@ LOOM_EXTENSION_EXPORT void LoomExtensionStart()
 
 		if (custom_used)
 			ImGui::Button(custom_used_label);
+
+#ifndef LOOM_FIXTURE_OLD_API
+		ImGui::InputTextWithHint(filter_label, filter_hint, &filter);
+
+		if (ImGui::Button(raise_label))
+			Loom::TabWindows::Raise(panel_name);
+#endif
 	});
 
 #ifndef LOOM_FIXTURE_OLD_API

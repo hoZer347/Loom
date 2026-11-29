@@ -17,7 +17,8 @@
     newer than it. Demos and hidden runs are left alone.
 
     An extension links against the editor's exports, so one installed with a
-    manifest naming this copy is rebuilt once the editor is newer than it, by
+    manifest naming this copy is rebuilt once the editor, or a commit of its
+    source folder's git repository (when it is one), is newer than it, by
     the update-extension.ps1 in its source folder, before any editor restarts
     onto the new build. A manifest may carry Library, the file that script
     builds, which is then judged instead of <name>.dll in the extensions folder.
@@ -128,7 +129,23 @@ function Update-Extensions
         $name = $manifest.Name.Substring(0, $manifest.Name.Length - $ManifestExtension.Length)
         $libraryPath = if ($extension.Library) { $extension.Library } else { Join-Path $Extensions "$name.dll" }
         $library = Get-Item -LiteralPath $libraryPath -ErrorAction SilentlyContinue
-        if ($library -and $library.LastWriteTimeUtc -ge $built) { continue }
+        if ($library -and $library.LastWriteTimeUtc -ge $built)
+        {
+            $committed = [DateTime]::MinValue
+            if ($extension.Source -and (Test-Path -LiteralPath $extension.Source))
+            {
+                # A native command's stderr would otherwise raise under Stop when the source is no repository.
+                $previous = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                $output = @(& git -C $extension.Source log -1 --format=%ct 2>$null)
+                $exit = $LASTEXITCODE
+                $ErrorActionPreference = $previous
+                $seconds = if ($output.Count -gt 0) { [string]$output[0] } else { "" }
+                if ($exit -eq 0 -and $seconds -match '^\d+$') { $committed = [DateTimeOffset]::FromUnixTimeSeconds([long]$seconds).UtcDateTime }
+            }
+
+            if ($library.LastWriteTimeUtc -ge $committed) { continue }
+        }
 
         Write-Output "Rebuilding the extension $name"
         $script = Join-Path $extension.Source 'update-extension.ps1'

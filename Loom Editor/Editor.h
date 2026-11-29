@@ -195,6 +195,9 @@ namespace Loom
 		// project on that scene.
 		bool OpenProject(const std::string& path, bool open_scene = true);
 
+		// The project the last session had open, unless one is open already.
+		void OpenLastProject();
+
 		// Opens one of the projects in <engine>/Demos, by its folder name.
 		bool OpenDemo(const std::string& name);
 
@@ -1486,6 +1489,7 @@ namespace Loom
 		// The scene a session opens with: what the settings file said last time,
 		// and then whichever one this session last made active.
 		std::string m_startupScene{ };
+		std::string m_lastProject{ };
 
 		// The graphics API, font and look, edited in the Settings window.
 		EditorSettings m_settings;
