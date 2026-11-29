@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Import this after Microsoft.Cpp.Default.props. It builds with clang-cl through Visual Studio's
+     ClangCL toolset, on %LOCALAPPDATA%\llvm-<LoomLlvmVersion> when it is there, else Visual Studio's
+     own LLVM, and compiles on 80% of the logical processors. -->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PlatformToolset>ClangCL</PlatformToolset>
+    <LoomLlvmVersion>23</LoomLlvmVersion>
+    <LoomLlvm>$(LOCALAPPDATA)\llvm-$(LoomLlvmVersion)</LoomLlvm>
+    <LLVMInstallDir Condition="Exists('$(LoomLlvm)\bin\clang-cl.exe')">$(LoomLlvm)</LLVMInstallDir>
+    <LLVMToolsVersion Condition="Exists('$(LoomLlvm)\bin\clang-cl.exe')">$(LoomLlvmVersion)</LLVMToolsVersion>
+    <LoomCpuShare>0.8</LoomCpuShare>
+    <CL_MPCount>$([System.Math]::Max(1, $([System.Math]::Floor($([MSBuild]::Multiply($([System.Environment]::ProcessorCount), $(LoomCpuShare)))))))</CL_MPCount>
+  </PropertyGroup>
+</Project>

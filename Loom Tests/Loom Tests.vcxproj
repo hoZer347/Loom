@@ -25,25 +25,23 @@
     <SolutionDir Condition="'$(SolutionDir)' == '' or '$(SolutionDir)' == '*Undefined*'">$(MSBuildThisFileDirectory)..\</SolutionDir>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <Import Project="..\Property Files\Clang.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Final|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>MultiByte</CharacterSet>
-    <PlatformToolset>v145</PlatformToolset>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -319,7 +317,6 @@
     <ClCompile Include="..\Loom Editor\EditorLayouts.cpp" />
     <ClCompile Include="..\Loom Editor\ExtensionLibrary.cpp" />
     <ClCompile Include="..\Loom Editor\Plugins.cpp" />
-    <ClCompile Include="..\Loom UI\ExtensionRegistry.cpp" />
     <ClCompile Include="..\Loom Editor\TextFileEditor.cpp" />
     <ClCompile Include="..\Loom Editor\ShaderEditor.cpp" />
     <ClCompile Include="..\Loom Editor\DialogueEditor.cpp" />
@@ -335,7 +332,6 @@
     <ClCompile Include="..\Loom Editor\HiddenProcess.cpp" />
     <ClCompile Include="..\Loom Editor\CrashReports.cpp" />
     <ClCompile Include="..\Loom Editor\EditorLog.cpp" />
-    <ClCompile Include="..\Loom UI\EditorTheme.cpp" />
     <ClCompile Include="..\Loom Editor\EditorViewport.cpp" />
     <ClCompile Include="..\Loom Editor\ColliderGizmos.cpp" />
     <ClCompile Include="..\Loom Editor\SelectionOutline.cpp" />
@@ -343,11 +339,21 @@
     <ClCompile Include="..\Loom Editor\TabHistory.cpp" />
     <ClCompile Include="..\Loom Editor\GameFocus.cpp" />
     <ClCompile Include="..\Loom Editor\LoadProgress.cpp" />
-    <ClCompile Include="..\Loom UI\WindowFrame.cpp" />
     <ClCompile Include="..\Loom Editor\TornWindows.cpp" />
     <ClCompile Include="..\Loom Editor\WindowFullscreen.cpp" />
   </ItemGroup>
   <!-- Built against Assimp and Winsock, which the web build has no wasm copy of, and its precompiled header, which it does not use. -->
+  <ItemGroup Label="Loom UI">
+    <ClCompile Include="..\Loom UI\ExtensionRegistry.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\Loom UI\EditorTheme.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="..\Loom UI\WindowFrame.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+    </ClCompile>
+  </ItemGroup>
   <ItemGroup Label="Desktop">
     <ClCompile Include="..\Precompiled\Tests.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>

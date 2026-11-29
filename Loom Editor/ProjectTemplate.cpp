@@ -82,22 +82,20 @@ library=Build/{NAME}Scripts.dll
     <ProjectName>{NAME}Scripts</ProjectName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <Import Project="{ENGINE}\Property Files\Clang.props" />
   <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)'=='Final'" Label="Configuration">
     <ConfigurationType>DynamicLibrary</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
@@ -363,6 +361,7 @@ its function when pressed.
 		};
 
 		constexpr std::string_view props_file = "Directory.Build.props";
+		constexpr std::string_view clang_props = "Property Files\\Clang.props";
 		constexpr std::string_view scripts_item = "<ClCompile Include=\"**\\*.hpp\">";
 		constexpr std::string_view editor_config_file = ".editorconfig";
 
@@ -653,6 +652,57 @@ its function when pressed.
 		return Write(scripts, text, error);
 	};
 
+	bool ProjectTemplate::UseClang(const std::string& scripts, std::string* error)
+	{
+		constexpr std::string_view toolset_open = "<PlatformToolset>";
+		constexpr std::string_view toolset_close = "</PlatformToolset>";
+		constexpr std::string_view msvc_prefix = "v";
+		constexpr std::string_view defaults = "Microsoft.Cpp.Default.props\" />";
+
+		std::string text = ProjectAssets::ReadText(scripts);
+
+		if (text.find(clang_props) != std::string::npos || text.find(script_module_define) == std::string::npos)
+			return true;
+
+		const size_t default_import = text.find(defaults);
+
+		if (default_import == std::string::npos)
+			return true;
+
+		std::vector<size_t> toolsets{ };
+
+		for (size_t at = text.find(toolset_open); at != std::string::npos; at = text.find(toolset_open, at + toolset_open.size()))
+		{
+			const size_t value = at + toolset_open.size();
+			const size_t end = text.find(toolset_close, value);
+
+			if (end == std::string::npos
+				|| text.compare(value, msvc_prefix.size(), msvc_prefix) != 0
+				|| !std::isdigit((unsigned char)text[value + msvc_prefix.size()]))
+				return true;
+
+			toolsets.push_back(at);
+		};
+
+		const std::string newline = text.find("\r\n") == std::string::npos ? "\n" : "\r\n";
+
+		// The later ones first, so the earlier positions still hold.
+		for (auto toolset = toolsets.rbegin(); toolset != toolsets.rend(); ++toolset)
+		{
+			const size_t start = LineStart(text, *toolset);
+			const size_t next = text.find('\n', *toolset);
+
+			text.erase(start, next == std::string::npos ? std::string::npos : next + 1 - start);
+		};
+
+		const size_t after = text.find('\n', default_import);
+		const std::string import = "  <Import Project=\"" + EngineRoot() + "\\" + std::string(clang_props) + "\" />" + newline;
+
+		text.insert(after == std::string::npos ? text.size() : after + 1, import);
+
+		return Write(scripts, text, error);
+	};
+
 	bool ProjectTemplate::ReadOnly(const std::string& scripts, std::string* error)
 	{
 		const std::filesystem::path props = std::filesystem::path(scripts).parent_path() / props_file;
@@ -729,7 +779,7 @@ its function when pressed.
 
 	bool ProjectTemplate::IsBuildError(const std::string& line)
 	{
-		constexpr std::string_view compiler_errors[] = { ": error ", ": fatal error " };
+		constexpr std::string_view compiler_errors[] = { ": error ", ": error:", ": fatal error ", ": fatal error:" };
 		constexpr std::string_view msbuild_error = "error MSB";
 
 		for (const std::string_view marker : compiler_errors)

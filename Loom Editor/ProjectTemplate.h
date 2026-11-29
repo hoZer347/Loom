@@ -69,6 +69,11 @@ namespace Loom
 		// sets its own is left alone.
 		static bool CatchCrashes(const std::string& scripts, std::string* error = nullptr);
 
+		// Moves a scripts project built with an MSVC toolset onto the engine's
+		// Clang.props, so it compiles with clang-cl like the engine. One that
+		// imports it already, or names a toolset of its own, is left alone.
+		static bool UseClang(const std::string& scripts, std::string* error = nullptr);
+
 		// Gives a scripts project a Directory.Build.props that marks it
 		// read-only, which is what keeps Visual Studio from warning about its
 		// wildcard, and imports any further up. A project with no wildcard, or

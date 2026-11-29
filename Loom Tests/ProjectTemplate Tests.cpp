@@ -8,6 +8,7 @@
 #include "EditorLog.h"
 #include "ProjectTemplate.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -170,6 +171,8 @@ TEST_SUITE("ProjectTemplate")
 		CHECK(vcxproj.find("{HEADERS}") == std::string::npos);
 		CHECK(vcxproj.find("<ProjectConfiguration Include=\"Final|x64\">") != std::string::npos);
 		CHECK(vcxproj.find("<Import Project=\"" + Loom::ProjectTemplate::EngineRoot() + "\\Property Files\\Final.props\"") != std::string::npos);
+		CHECK(vcxproj.find("<Import Project=\"" + Loom::ProjectTemplate::EngineRoot() + "\\Property Files\\Clang.props\" />") != std::string::npos);
+		CHECK(vcxproj.find("<PlatformToolset>") == std::string::npos);
 		CHECK(ReadAll(project.path / "Scripts" / "MyGameScripts.sln").find("Final|x64 = Final|x64") != std::string::npos);
 		CHECK(CountFiles(project.path, ".hpp") == 0);
 		CHECK_FALSE(std::filesystem::exists(project.path / "Scripts" / "SpinningTriangle.hpp"));
@@ -390,6 +393,85 @@ TEST_SUITE("ProjectTemplate")
 		CHECK(ReadBytes(scripts) == own);
 	};
 
+	// A scripts project from before the engine built with clang-cl.
+	const char* const msvc_scripts =
+		"<Project>\r\n"
+		"  <Import Project=\"$(VCTargetsPath)\\Microsoft.Cpp.Default.props\" />\r\n"
+		"  <PropertyGroup Condition=\"'$(Configuration)'=='Debug'\">\r\n"
+		"    <PlatformToolset>v145</PlatformToolset>\r\n"
+		"  </PropertyGroup>\r\n"
+		"  <PropertyGroup Condition=\"'$(Configuration)'=='Release'\">\r\n"
+		"    <PlatformToolset>v143</PlatformToolset>\r\n"
+		"  </PropertyGroup>\r\n"
+		"  <ItemDefinitionGroup>\r\n"
+		"    <ClCompile>\r\n"
+		"      <PreprocessorDefinitions>LOOM_SCRIPT_MODULE;%(PreprocessorDefinitions)</PreprocessorDefinitions>\r\n"
+		"    </ClCompile>\r\n"
+		"  </ItemDefinitionGroup>\r\n"
+		"</Project>\r\n";
+
+	TEST_CASE("a scripts project on an MSVC toolset is moved onto the engine's Clang.props, once")
+	{
+		const Folder project("loom template use clang");
+		const std::filesystem::path scripts = project.path / "Game.vcxproj";
+
+		std::ofstream(scripts, std::ios::binary) << msvc_scripts;
+
+		REQUIRE(Loom::ProjectTemplate::UseClang(scripts.string()));
+		REQUIRE(Loom::ProjectTemplate::UseClang(scripts.string()));
+
+		const std::string text = ReadBytes(scripts);
+		const std::string import = "  <Import Project=\"" + Loom::ProjectTemplate::EngineRoot() + "\\Property Files\\Clang.props\" />\r\n";
+
+		CHECK(Count(text, import) == 1);
+		CHECK(text.find("Microsoft.Cpp.Default.props\" />\r\n" + import) != std::string::npos);
+		CHECK(text.find("<PlatformToolset>") == std::string::npos);
+		CHECK(text.find("<PropertyGroup Condition=\"'$(Configuration)'=='Release'\">\r\n  </PropertyGroup>") != std::string::npos);
+		CHECK(Count(text, "\n") == Count(text, "\r\n"));
+	};
+
+	TEST_CASE("a scripts project naming a toolset of its own keeps it")
+	{
+		const Folder project("loom template own toolset");
+		const std::filesystem::path scripts = project.path / "Game.vcxproj";
+		const std::string own = "<Project><Import Project=\"Microsoft.Cpp.Default.props\" />\n<PlatformToolset>v145</PlatformToolset>\n"
+			"<PlatformToolset>ClangCL</PlatformToolset><PreprocessorDefinitions>LOOM_SCRIPT_MODULE</PreprocessorDefinitions></Project>";
+
+		std::ofstream(scripts, std::ios::binary) << own;
+
+		REQUIRE(Loom::ProjectTemplate::UseClang(scripts.string()));
+
+		CHECK(ReadBytes(scripts) == own);
+	};
+
+	TEST_CASE("every engine and demo project builds with the engine's Clang.props")
+	{
+		const std::filesystem::path root = Loom::ProjectTemplate::EngineRoot();
+		const std::string skipped[] = { "External Libraries", "x64", "Build", "node_modules", ".git", ".claude", "Demos" };
+		size_t projects = 0;
+
+		for (auto entry = std::filesystem::recursive_directory_iterator(root, std::filesystem::directory_options::skip_permission_denied);
+			entry != std::filesystem::recursive_directory_iterator(); ++entry)
+		{
+			if (entry->is_directory() && std::ranges::find(skipped, entry->path().filename().string()) != std::end(skipped))
+			{
+				entry.disable_recursion_pending();
+				continue;
+			};
+
+			if (entry->path().extension() != ".vcxproj")
+				continue;
+
+			const std::string text = ReadBytes(entry->path());
+
+			projects++;
+			CHECK_MESSAGE(text.find("Property Files\\Clang.props\" />") != std::string::npos, entry->path().string());
+			CHECK_MESSAGE(text.find("<PlatformToolset>") == std::string::npos, entry->path().string());
+		};
+
+		CHECK(projects > 0);
+	};
+
 	TEST_CASE("a scripts project is marked read-only, and a props file of its own is kept")
 	{
 		const Folder project("loom template read only");
@@ -569,6 +651,9 @@ TEST_SUITE("ProjectTemplate")
 		CHECK(Loom::ProjectTemplate::IsBuildError("LINK : fatal error LNK1104: cannot open file 'Loom Editor.lib'"));
 		CHECK(Loom::ProjectTemplate::IsBuildError("C:\\Program Files\\MSBuild\\Microsoft.Cpp.targets(10,5): error MSB3073: The command exited with code 1."));
 		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("C:\\Games\\Raycasts\\Scripts\\Laser.hpp(12): warning C4100: 'x': unreferenced parameter"));
+		CHECK(Loom::ProjectTemplate::IsBuildError("Laser.hpp(111,1): error: expected unqualified-id"));
+		CHECK(Loom::ProjectTemplate::IsBuildError("Laser.hpp(1,10): fatal error: 'Gone.h' file not found"));
+		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("Laser.hpp(12,14): warning: unused parameter 'x' [-Wunused-parameter]"));
 		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("Laser.hpp"));
 		CHECK_FALSE(Loom::ProjectTemplate::IsBuildError("Scripts: no errors in Errors.hpp"));
 	};
