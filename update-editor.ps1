@@ -137,9 +137,10 @@ function Update-Extensions
                 # A native command's stderr would otherwise raise under Stop when the source is no repository.
                 $previous = $ErrorActionPreference
                 $ErrorActionPreference = 'Continue'
-                $seconds = & git -C $extension.Source log -1 --format=%ct 2>$null | Select-Object -First 1
+                $output = @(& git -C $extension.Source log -1 --format=%ct 2>$null)
                 $exit = $LASTEXITCODE
                 $ErrorActionPreference = $previous
+                $seconds = if ($output.Count -gt 0) { [string]$output[0] } else { "" }
                 if ($exit -eq 0 -and $seconds -match '^\d+$') { $committed = [DateTimeOffset]::FromUnixTimeSeconds([long]$seconds).UtcDateTime }
             }
 
