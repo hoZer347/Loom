@@ -355,6 +355,13 @@ int main(int argc, char** argv)
 
 		unsigned short mcp_port = Engine::showWindow ? EditorMcp::default_port : 0;
 
+		// A project the command line names wins over the one the last session had open.
+		const auto opened = [&editor]() -> Editor&
+		{
+			editor.OpenLastProject();
+			return editor;
+		};
+
 		for (int i = 1; i < argc; i++)
 		{
 			const std::string argument = argv[i];
@@ -532,7 +539,7 @@ int main(int argc, char** argv)
 					return 1;
 				};
 
-				editor.OpenScene(argv[++i]);
+				opened().OpenScene(argv[++i]);
 			}
 			else if (argument == "--open-shader")
 			{
@@ -542,7 +549,7 @@ int main(int argc, char** argv)
 					return 1;
 				};
 
-				editor.OpenShader(argv[++i]);
+				opened().OpenShader(argv[++i]);
 			}
 			else if (argument == "--layout" || argument == "--save-layout")
 			{
@@ -567,7 +574,7 @@ int main(int argc, char** argv)
 					return 1;
 				};
 
-				editor.OpenSprite(argv[++i]);
+				opened().OpenSprite(argv[++i]);
 			}
 			else if (argument == "--open-model")
 			{
@@ -577,7 +584,7 @@ int main(int argc, char** argv)
 					return 1;
 				};
 
-				editor.OpenModel(argv[++i]);
+				opened().OpenModel(argv[++i]);
 			}
 			else if (argument == "--add-component-prompt")
 				editor.ShowAddComponent();
@@ -622,6 +629,8 @@ int main(int argc, char** argv)
 			}
 			else editor.OpenProject((launch_folder / argument).string());
 		};
+
+		editor.OpenLastProject();
 
 		if (!new_script.empty())
 			editor.CreateScriptAsset(new_script_kind, new_script);
