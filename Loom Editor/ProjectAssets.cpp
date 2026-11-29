@@ -280,11 +280,11 @@ namespace Loom
 
 #include "Loom.h"
 
+using namespace Loom;
+
 
 namespace {NAMESPACE}
 {
-	using namespace Loom;
-
 	struct {NAME} : Component<{NAME}>
 	{
 		void OnAttach() override
@@ -302,11 +302,11 @@ namespace {NAMESPACE}
 
 #include "Loom.h"
 
+using namespace Loom;
+
 
 namespace {NAMESPACE}
 {
-	using namespace Loom;
-
 	// One step of a state machine's behaviour. Deriving from Loom::State is
 	// all it takes for a StateMachine's Start and Current to offer it.
 	// gameObject is the object the machine is on. Proceed() moves the machine
@@ -332,11 +332,11 @@ namespace {NAMESPACE}
 
 #include "Loom.h"
 
+using namespace Loom;
+
 
 namespace {NAMESPACE}
 {
-	using namespace Loom;
-
 	// A component whose behaviour is its states. Deriving from
 	// Loom::StateMachine is all it takes to appear under Add Component's
 	// Custom/StateMachines, with Start and Current to pick its states from.
@@ -357,11 +357,11 @@ namespace {NAMESPACE}
 
 #include "Loom.h"
 
+using namespace Loom;
+
 
 namespace {NAMESPACE}
 {
-	using namespace Loom;
-
 	// A component streaming a .dialogue file into the UiText under it.
 	// Deriving from Loom::DialogueManager is all it takes to appear under Add
 	// Component's Custom/Dialogues, and its LOOM_DIALOGUE_BINDING functions are
@@ -376,11 +376,11 @@ namespace {NAMESPACE}
 
 #include "Loom.h"
 
+using namespace Loom;
+
 
 namespace {NAMESPACE}
 {
-	using namespace Loom;
-
 	// Each LOOM_TEST is a case in the Tests panel, run between frames.
 	// LOOM_CHECK notes a failure and carries on. Engine::DoTasks makes what
 	// was created so far real, and a scene made here is gone after the case.

@@ -123,7 +123,7 @@ TEST_SUITE("ProjectAssets")
 		CHECK(ReadAll(scripts.project.string()).find("Spinner") == std::string::npos);
 	};
 
-	TEST_CASE("every new script opens its namespace with using namespace Loom")
+	TEST_CASE("every new script has using namespace Loom under its include")
 	{
 		using Kind = Loom::ProjectAssets::ScriptKind;
 
@@ -136,7 +136,7 @@ TEST_SUITE("ProjectAssets")
 			const std::string text = ReadAll(scripts.Create("Spinner", nullptr, kind));
 
 			CAPTURE(static_cast<int>(kind));
-			CHECK(text.find("namespace GameScripts\n{\n\tusing namespace Loom;\n") != std::string::npos);
+			CHECK(text.find("#include \"Loom.h\"\n\nusing namespace Loom;\n\n\nnamespace GameScripts\n{\n") != std::string::npos);
 			CHECK(text.find("using namespace Loom;") == text.rfind("using namespace Loom;"));
 		};
 	};
