@@ -2,6 +2,7 @@
 
 #include "Plugins.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <mutex>
@@ -65,6 +66,9 @@ namespace Loom
 		std::optional<Request> m_request{ };
 		std::map<std::string, Plugins::Freshness> m_arrived{ };
 		bool m_stopping = false;
+
+		// Ends the git and build commands a check is waiting on, so exit never waits on a network.
+		std::atomic<bool> m_abort{ false };
 
 		std::thread m_thread;
 

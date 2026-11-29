@@ -76,7 +76,7 @@ namespace Loom
 			std::string title;
 
 			// On the worker thread; true when it succeeded.
-			std::function<bool(const Report& report)> work;
+			std::function<bool(const Report& report, const std::atomic<bool>& abort)> work;
 
 			// On the main thread, between frames, once work has ended.
 			std::function<void(bool succeeded, const Callbacks& callbacks)> done;
@@ -160,6 +160,9 @@ namespace Loom
 
 		std::thread m_thread;
 		std::atomic<bool> m_finished{ false };
+
+		// Set on destruction, so a job's commands end instead of being waited for.
+		std::atomic<bool> m_abort{ false };
 		bool m_succeeded = false;
 
 		mutable std::mutex m_mutex;

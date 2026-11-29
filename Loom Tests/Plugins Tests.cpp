@@ -550,17 +550,22 @@ TEST_SUITE("Plugins")
 		CHECK(Loom::Plugins::UpdateReason(freshness) == "Built before this editor");
 	};
 
-	TEST_CASE("a library's write time is read, and a missing one has none")
+	TEST_CASE("a library's write time is read on the system clock, and a missing one has none")
 	{
 		const TempFolder temp;
 		const std::filesystem::path library = temp.path / (std::string("Alpha") + LIBRARY_EXTENSION);
+		const std::filesystem::path older = temp.path / (std::string("Beta") + LIBRARY_EXTENSION);
 		WriteFile(library, "x");
+		WriteFile(older, "x");
+		std::filesystem::last_write_time(older, std::filesystem::last_write_time(library) - std::chrono::seconds(AN_HOUR));
 
-		const auto written = std::chrono::clock_cast<std::chrono::system_clock>(std::filesystem::last_write_time(library));
 		const std::optional<std::chrono::sys_seconds> read = Loom::Plugins::WriteTime(library);
+		const std::optional<std::chrono::sys_seconds> read_older = Loom::Plugins::WriteTime(older);
 
 		REQUIRE(read.has_value());
-		CHECK(*read == std::chrono::floor<std::chrono::seconds>(written));
+		REQUIRE(read_older.has_value());
+		CHECK(std::chrono::abs(std::chrono::system_clock::now() - *read) < std::chrono::minutes(1));
+		CHECK(std::chrono::abs((*read - *read_older) - std::chrono::seconds(AN_HOUR)) <= std::chrono::seconds(1));
 		CHECK_FALSE(Loom::Plugins::WriteTime(temp.path / "Missing.dll").has_value());
 	};
 

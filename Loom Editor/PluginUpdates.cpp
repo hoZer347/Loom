@@ -13,15 +13,18 @@ namespace Loom
 	namespace
 	{
 		// The last line a command wrote, empty when it failed or wrote none.
-		std::string Answer(const std::string& command)
+		std::string Answer(const std::string& command, const std::atomic<bool>& abort)
 		{
 			std::string last;
 
-			const bool succeeded = HiddenProcess::Run(command, [&last](const std::string& line)
-			{
-				if (!line.empty())
-					last = line;
-			});
+			const bool succeeded = HiddenProcess::Run(
+				command,
+				[&last](const std::string& line)
+				{
+					if (!line.empty())
+						last = line;
+				},
+				&abort);
 
 			return succeeded ? last : std::string();
 		};
@@ -48,6 +51,7 @@ namespace Loom
 		{
 			const std::lock_guard<std::mutex> lock(m_mutex);
 			m_stopping = true;
+			m_abort = true;
 		};
 
 		m_wake.notify_one();
@@ -155,16 +159,16 @@ namespace Loom
 		if (last_commit.empty())
 			return freshness;
 
-		const std::optional<long long> seconds = Number(Answer(last_commit));
+		const std::optional<long long> seconds = Number(Answer(last_commit, m_abort));
 
 		if (!seconds)
 			return freshness;
 
 		freshness.commit = std::chrono::sys_seconds{ std::chrono::seconds{ *seconds } };
 
-		HiddenProcess::Run(Plugins::FetchCommand(plugin.source), [](const std::string&) { });
+		HiddenProcess::Run(Plugins::FetchCommand(plugin.source), [](const std::string&) { }, &m_abort);
 
-		const std::optional<long long> behind = Number(Answer(Plugins::BehindCommand(plugin.source)));
+		const std::optional<long long> behind = Number(Answer(Plugins::BehindCommand(plugin.source), m_abort));
 
 		freshness.behind = behind ? (int)*behind : 0;
 

@@ -107,9 +107,9 @@ namespace Loom
 
 		Enqueue({
 			"Updating " + plugin.name,
-			[pull, build](const Report& report)
+			[pull, build](const Report& report, const std::atomic<bool>& abort)
 			{
-				if (!pull.empty() && !HiddenProcess::Run(pull, report))
+				if (!pull.empty() && !HiddenProcess::Run(pull, report, &abort))
 					report(behind_failed);
 
 				if (build.empty())
@@ -118,7 +118,7 @@ namespace Loom
 					return false;
 				};
 
-				return HiddenProcess::Run(build, report);
+				return HiddenProcess::Run(build, report, &abort);
 			},
 			[this, plugin, key](bool succeeded, const Callbacks& finished)
 			{

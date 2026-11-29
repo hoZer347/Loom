@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <string>
 
@@ -28,11 +29,19 @@ namespace Loom
 		// Waits for the process and closes it, giving its exit code.
 		unsigned long Finish();
 
-		// Start, ReadLines and Finish: true when it ran and exited with 0.
-		static bool Run(const std::string& command_line, const std::function<void(const std::string&)>& on_line);
+		// Kills the process and what it started, so ReadLines ends. From any thread while it runs.
+		void Stop();
+
+		// Start, ReadLines and Finish: true when it ran and exited with 0. Once *stop is set it
+		// kills the process within a moment and is false.
+		static bool Run(
+			const std::string& command_line,
+			const std::function<void(const std::string&)>& on_line,
+			const std::atomic<bool>* stop = nullptr);
 
 	private:
 		void* m_process = nullptr;
 		void* m_output = nullptr;
+		void* m_job = nullptr;
 	};
 };

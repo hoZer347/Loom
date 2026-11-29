@@ -88,6 +88,8 @@ namespace Loom
 
 	PluginsPanel::~PluginsPanel()
 	{
+		m_abort = true;
+
 		if (m_thread.joinable())
 			m_thread.join();
 	};
@@ -190,7 +192,7 @@ namespace Loom
 
 		ImGui::TableSetupScrollFreeze(0, 1);
 		ImGui::TableSetupColumn("Plugin", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("Update", ImGuiTableColumnFlags_WidthFixed);
+		ImGui::TableSetupColumn("Update###update_column", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableSetupColumn("Project", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed);
 		ImGui::TableHeadersRow();
@@ -405,7 +407,7 @@ namespace Loom
 
 		Enqueue({
 			"Building " + source.filename().string(),
-			[command](const Report& report) { return HiddenProcess::Run(command, report); },
+			[command](const Report& report, const std::atomic<bool>& abort) { return HiddenProcess::Run(command, report, &abort); },
 			[this, source](bool succeeded, const Callbacks& finished)
 			{
 				if (succeeded)
@@ -427,11 +429,11 @@ namespace Loom
 
 		Enqueue({
 			"Downloading " + name,
-			[destination, download, build](const Report& report)
+			[destination, download, build](const Report& report, const std::atomic<bool>& abort)
 			{
 				std::error_code code;
 
-				if (!std::filesystem::exists(destination, code) && !HiddenProcess::Run(download, report))
+				if (!std::filesystem::exists(destination, code) && !HiddenProcess::Run(download, report, &abort))
 					return false;
 
 				if (build.empty())
@@ -440,7 +442,7 @@ namespace Loom
 					return false;
 				};
 
-				return HiddenProcess::Run(build, report);
+				return HiddenProcess::Run(build, report, &abort);
 			},
 			[this, destination](bool succeeded, const Callbacks& finished)
 			{
@@ -460,9 +462,9 @@ namespace Loom
 
 		Enqueue({
 			"Removing " + plugin.name,
-			[plugin, user_folder, uninstall](const Report& report)
+			[plugin, user_folder, uninstall](const Report& report, const std::atomic<bool>& abort)
 			{
-				if (!uninstall.empty() && !HiddenProcess::Run(uninstall, report))
+				if (!uninstall.empty() && !HiddenProcess::Run(uninstall, report, &abort))
 					return false;
 
 				std::string error;
@@ -496,7 +498,7 @@ namespace Loom
 
 		Enqueue({
 			"Project: " + plugin.name,
-			[install](const Report& report) { return install.empty() || HiddenProcess::Run(install, report); },
+			[install](const Report& report, const std::atomic<bool>& abort) { return install.empty() || HiddenProcess::Run(install, report, &abort); },
 			[this, plugin, enable](bool succeeded, const Callbacks& finished)
 			{
 				if (succeeded)
@@ -578,7 +580,7 @@ namespace Loom
 
 			try
 			{
-				m_succeeded = work(report);
+				m_succeeded = work(report, m_abort);
 			}
 			catch (const std::exception& error)
 			{

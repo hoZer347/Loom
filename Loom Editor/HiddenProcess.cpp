@@ -1,6 +1,8 @@
 #include "HiddenProcess.h"
 
 #include <array>
+#include <chrono>
+#include <thread>
 
 // The editor runs on Windows and Linux, but the web test build compiles this too.
 #ifdef _WIN32
@@ -51,6 +53,10 @@ namespace Loom
 			nullptr,
 			nullptr);
 
+		// Without a job from the caller, one of its own lets Stop reach what the process starts.
+		void* own_job = job == nullptr ? CreateJobObjectA(nullptr, nullptr) : nullptr;
+		void* const assigned = job != nullptr ? job : own_job;
+
 		PROCESS_INFORMATION started{ };
 
 		const bool ok = CreateProcessA(
@@ -59,7 +65,7 @@ namespace Loom
 			nullptr,
 			nullptr,
 			TRUE,
-			(job != nullptr ? CREATE_SUSPENDED : 0) | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+			(assigned != nullptr ? CREATE_SUSPENDED : 0) | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
 			nullptr,
 			nullptr,
 			&startup.StartupInfo,
@@ -73,14 +79,24 @@ namespace Loom
 		if (!ok)
 		{
 			CloseHandle(read);
+
+			if (own_job != nullptr)
+				CloseHandle(own_job);
+
 			return false;
 		};
 
 		// Suspended until it is in the job, so nothing it starts can get out first.
-		if (job != nullptr)
+		if (assigned != nullptr)
 		{
-			AssignProcessToJobObject(job, started.hProcess);
+			const bool in_job = AssignProcessToJobObject(assigned, started.hProcess) != FALSE;
+
 			ResumeThread(started.hThread);
+
+			if (own_job != nullptr && in_job)
+				m_job = own_job;
+			else if (own_job != nullptr)
+				CloseHandle(own_job);
 		};
 
 		CloseHandle(started.hThread);
@@ -122,6 +138,16 @@ namespace Loom
 		m_output = nullptr;
 	};
 
+	void HiddenProcess::Stop()
+	{
+		constexpr UINT killed = 1;
+
+		if (m_job != nullptr)
+			TerminateJobObject(m_job, killed);
+		else if (m_process != nullptr)
+			TerminateProcess(m_process, killed);
+	};
+
 	unsigned long HiddenProcess::Finish()
 	{
 		DWORD exit_code = 1;
@@ -129,6 +155,11 @@ namespace Loom
 		WaitForSingleObject(m_process, INFINITE);
 		GetExitCodeProcess(m_process, &exit_code);
 		CloseHandle(m_process);
+
+		if (m_job != nullptr)
+			CloseHandle(m_job);
+
+		m_job = nullptr;
 		m_process = nullptr;
 
 		return exit_code;
@@ -138,6 +169,8 @@ namespace Loom
 #elif !defined(__EMSCRIPTEN__)
 
 #include <cstdint>
+
+#include <csignal>
 
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -190,6 +223,8 @@ namespace Loom
 
 		close(pipe_ends[1]);
 
+		setpgid(child, child);
+
 		m_process = FromInt(child);
 		m_output = FromInt(pipe_ends[0]);
 
@@ -228,6 +263,12 @@ namespace Loom
 		m_output = nullptr;
 	};
 
+	void HiddenProcess::Stop()
+	{
+		if (m_process != nullptr)
+			kill(-static_cast<pid_t>(ToInt(m_process)), SIGKILL);
+	};
+
 	unsigned long HiddenProcess::Finish()
 	{
 		int status = 0;
@@ -245,16 +286,43 @@ namespace Loom
 
 namespace Loom
 {
-	bool HiddenProcess::Run(const std::string& command_line, const std::function<void(const std::string&)>& on_line)
+	bool HiddenProcess::Run(
+		const std::string& command_line,
+		const std::function<void(const std::string&)>& on_line,
+		const std::atomic<bool>* stop)
 	{
+		constexpr std::chrono::milliseconds poll{ 20 };
+
 		HiddenProcess hidden;
 
 		if (!hidden.Start(command_line))
 			return false;
 
-		hidden.ReadLines(on_line);
+		std::atomic<bool> reading{ true };
+		std::thread watcher;
 
-		return hidden.Finish() == 0;
+		if (stop != nullptr)
+			watcher = std::thread([&hidden, &reading, stop, poll]
+			{
+				while (reading)
+				{
+					if (*stop)
+					{
+						hidden.Stop();
+						return;
+					};
+
+					std::this_thread::sleep_for(poll);
+				};
+			});
+
+		hidden.ReadLines(on_line);
+		reading = false;
+
+		if (watcher.joinable())
+			watcher.join();
+
+		return hidden.Finish() == 0 && (stop == nullptr || !*stop);
 	};
 };
 
