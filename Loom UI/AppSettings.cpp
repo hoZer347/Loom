@@ -24,9 +24,22 @@ namespace Loom
 
 		std::filesystem::path Base()
 		{
+#ifdef _MSC_VER
+			char* local = nullptr;
+			size_t length = 0;
+
+			if (_dupenv_s(&local, &length, LOCAL_APP_DATA) != 0 || local == nullptr)
+				return std::filesystem::path(".");
+
+			const std::filesystem::path base(local);
+			free(local);
+
+			return base;
+#else
 			const char* const local = std::getenv(LOCAL_APP_DATA);
 
 			return std::filesystem::path(local != nullptr ? local : ".");
+#endif
 		};
 	};
 
